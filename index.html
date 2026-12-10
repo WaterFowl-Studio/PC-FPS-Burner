@@ -61,13 +61,12 @@
   </style>
 </head>
 <body>
-  <div id="uk-clock" aria-live="off">--:--:-- --</div>
+  <div id="uk-clock" aria-live="off">--:--:--</div>
   <select id="picker" aria-label="Choose shader"></select>
   <canvas id="canvas"></canvas>
   <div id="message"></div>
 
   <script>
-    // GitHub repository settings
     const GITHUB_USER = "waterfowl-studio";
     const GITHUB_REPO = "PC-FPS-Burner";
     const BRANCH = "main";
@@ -78,15 +77,20 @@
     const message = document.querySelector("#message");
     const clock = document.querySelector("#uk-clock");
 
-    // UK clock: 12-hour time with hours, minutes, seconds, and AM/PM.
+    // UK 12-hour time, without AM/PM.
     function updateUKClock() {
-      clock.textContent = new Intl.DateTimeFormat("en-GB", {
+      const parts = new Intl.DateTimeFormat("en-GB", {
         timeZone: "Europe/London",
         hour: "2-digit",
         minute: "2-digit",
         second: "2-digit",
         hour12: true
-      }).format(new Date());
+      }).formatToParts(new Date());
+
+      clock.textContent = parts
+        .filter(part => ["hour", "minute", "second"].includes(part.type))
+        .map(part => part.value)
+        .join(":");
     }
 
     updateUKClock();
@@ -134,15 +138,12 @@
 
         const response = await fetch(shaderURL);
         if (!response.ok) {
-          throw new Error(
-            `Could not load ${filename} (HTTP ${response.status}).`
-          );
+          throw new Error(`Could not load ${filename} (HTTP ${response.status}).`);
         }
 
         let shaderCode = await response.text();
 
-        // Ignore an optional Shadertoy precision block; this page supplies
-        // WebGL2's GLSL version and precision declarations.
+        // The page supplies the GLSL version and precision declarations.
         shaderCode = shaderCode.replace(
           /#ifdef\s+GL_ES\s*[\s\S]*?#endif/g,
           ""

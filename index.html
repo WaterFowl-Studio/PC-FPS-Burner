@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ShaderToy Playground</title>
+    <style>
+      html, body { margin: 0; width: 100%; height: 100%; background: #111; }
+      canvas { display: block; width: 100%; height: 100%; }
+      #error {
+        position: fixed; left: 12px; bottom: 12px; color: #ff8080;
+        font: 13px monospace; white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="shader"></canvas>
+    <div id="error"></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

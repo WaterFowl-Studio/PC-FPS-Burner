@@ -77,7 +77,6 @@
     const message = document.querySelector("#message");
     const clock = document.querySelector("#uk-clock");
 
-    // UK 12-hour time, without AM/PM.
     function updateUKClock() {
       const parts = new Intl.DateTimeFormat("en-GB", {
         timeZone: "Europe/London",
@@ -113,6 +112,45 @@
       let vertexBuffer = null;
       let frame = 0;
       let startTime = performance.now();
+
+      // Shadertoy-style mouse state:
+      // xy = current pointer position in canvas pixels (origin bottom-left)
+      // zw = click position while pressed; zero otherwise
+      const mouse = {
+        x: 0,
+        y: 0,
+        clickX: 0,
+        clickY: 0,
+        down: false
+      };
+
+      function updateMousePosition(event) {
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = canvas.width / rect.width;
+        const scaleY = canvas.height / rect.height;
+
+        mouse.x = (event.clientX - rect.left) * scaleX;
+        mouse.y = (rect.bottom - event.clientY) * scaleY;
+      }
+
+      canvas.addEventListener("pointermove", updateMousePosition);
+
+      canvas.addEventListener("pointerdown", event => {
+        updateMousePosition(event);
+        mouse.down = true;
+        mouse.clickX = mouse.x;
+        mouse.clickY = mouse.y;
+        canvas.setPointerCapture?.(event.pointerId);
+      });
+
+      canvas.addEventListener("pointerup", event => {
+        updateMousePosition(event);
+        mouse.down = false;
+      });
+
+      canvas.addEventListener("pointercancel", () => {
+        mouse.down = false;
+      });
 
       function compileShader(type, source) {
         const shader = gl.createShader(type);
@@ -156,6 +194,7 @@
           uniform vec3 iResolution;
           uniform float iTime;
           uniform int iFrame;
+          uniform vec4 iMouse;
 
           out vec4 outputColor;
 
@@ -210,8 +249,10 @@
         }
 
         const positionLocation = gl.getAttribLocation(program, "position");
-        gl.enableVertexAttribArray(positionLocation);
-        gl.vertexAttribPointer(positionLocation, 2, gl.FLOAT, false, 0, 0);
+        if (positionLocation >= 0) {
+          gl.enableVertexAttribArray(positionLocation);
+          gl.vertexAttribPointer(positionLocation, 2, gl.FLOAT, false, 0, 0);
+        }
 
         startTime = performance.now();
         frame = 0;
@@ -306,6 +347,17 @@
           const frameLocation = gl.getUniformLocation(program, "iFrame");
           if (frameLocation !== null) {
             gl.uniform1i(frameLocation, frame++);
+          }
+
+          const mouseLocation = gl.getUniformLocation(program, "iMouse");
+          if (mouseLocation !== null) {
+            gl.uniform4f(
+              mouseLocation,
+              mouse.x,
+              mouse.y,
+              mouse.down ? mouse.clickX : 0,
+              mouse.down ? mouse.clickY : 0
+            );
           }
 
           gl.drawArrays(gl.TRIANGLES, 0, 6);

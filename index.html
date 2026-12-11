@@ -17,7 +17,6 @@
       display: block;
       width: 100%;
       height: 100%;
-      touch-action: none;
     }
 
     #uk-clock {
@@ -29,8 +28,8 @@
       color: white;
       font: 700 clamp(36px, 8vw, 90px)/1.1 system-ui, sans-serif;
       text-shadow: 0 2px 12px #000;
-      white-space: nowrap;
       pointer-events: none;
+      white-space: nowrap;
     }
 
     #picker {
@@ -78,41 +77,35 @@
     const message = document.querySelector("#message");
     const clock = document.querySelector("#uk-clock");
 
-    function updateUKClock() {
-      const parts = new Intl.DateTimeFormat("en-GB", {
+    function updateClock() {
+      clock.textContent = new Intl.DateTimeFormat("en-GB", {
         timeZone: "Europe/London",
         hour: "2-digit",
         minute: "2-digit",
         second: "2-digit",
         hour12: true
-      }).formatToParts(new Date());
-
-      clock.textContent = parts
-        .filter(part => ["hour", "minute", "second"].includes(part.type))
-        .map(part => part.value)
-        .join(":");
+      }).format(new Date());
     }
 
-    updateUKClock();
-    setInterval(updateUKClock, 1000);
+    updateClock();
+    setInterval(updateClock, 1000);
 
     const gl = canvas.getContext("webgl2");
 
     if (!gl) {
-      message.textContent = "This browser does not support WebGL2.";
+      message.textContent = "WebGL2 is not supported by this browser.";
     } else {
       const vertexSource = `#version 300 es
         in vec2 position;
-
         void main() {
           gl_Position = vec4(position, 0.0, 1.0);
         }
       `;
 
       let program = null;
-      let vertexBuffer = null;
-      let frame = 0;
+      let buffer = null;
       let startTime = performance.now();
+      let frame = 0;
 
       const keys = new Set();
       const mouse = { x: 0, y: 0 };
@@ -124,7 +117,6 @@
 
       window.addEventListener("keydown", event => {
         const key = event.key.toLowerCase();
-
         if (movementKeys.has(key)) {
           event.preventDefault();
           keys.add(key);
@@ -160,30 +152,27 @@
       async function loadShader(filename) {
         message.textContent = `Loading ${filename}…`;
 
-        const shaderURL =
+        const url =
           `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_REPO}/` +
           `${BRANCH}/${SHADER_FOLDER}/${encodeURIComponent(filename)}`;
 
-        const response = await fetch(shaderURL);
-
+        const response = await fetch(url);
         if (!response.ok) {
-          throw new Error(
-            `Could not load ${filename} (HTTP ${response.status}).\n${shaderURL}`
-          );
+          throw new Error(`Could not load ${filename}: HTTP ${response.status}\n${url}`);
         }
 
         let shaderCode = await response.text();
 
-        // Remove a Shadertoy precision block if present.
+        // The index supplies these Shadertoy uniforms.
+        // Remove their declarations from the file if it contains them.
         shaderCode = shaderCode.replace(
-          /^\s*#ifdef\s+GL_ES\s*\n\s*precision\s+\w+\s+float\s*;\s*\n\s*#endif\s*/gm,
+          /^\s*uniform\s+(?:vec3\s+iResolution|float\s+iTime|int\s+iFrame|vec4\s+iMouse|vec4\s+iKey)\s*;\s*$/gm,
           ""
         );
 
-        // Avoid duplicate declarations if the shader file includes these
-        // common Shadertoy uniforms. iKey is intentionally not in this header.
+        // Remove a common Shadertoy precision block if present.
         shaderCode = shaderCode.replace(
-          /^\s*uniform\s+(?:vec3\s+iResolution|float\s+iTime|int\s+iFrame|vec4\s+iMouse)\s*;\s*$/gm,
+          /^\s*#ifdef\s+GL_ES\s*\n\s*precision\s+\w+\s+float\s*;\s*\n\s*#endif\s*/gm,
           ""
         );
 
@@ -195,6 +184,7 @@
           uniform float iTime;
           uniform int iFrame;
           uniform vec4 iMouse;
+          uniform vec4 iKey;
 
           out vec4 outputColor;
 
@@ -229,16 +219,14 @@
           throw new Error(error);
         }
 
-        if (program) {
-          gl.deleteProgram(program);
-        }
-
+        if (program) gl.deleteProgram(program);
         program = nextProgram;
+
         gl.useProgram(program);
 
-        if (!vertexBuffer) {
-          vertexBuffer = gl.createBuffer();
-          gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
+        if (!buffer) {
+          buffer = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
           gl.bufferData(
             gl.ARRAY_BUFFER,
             new Float32Array([
@@ -248,11 +236,10 @@
             gl.STATIC_DRAW
           );
         } else {
-          gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
+          gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
         }
 
         const positionLocation = gl.getAttribLocation(program, "position");
-
         if (positionLocation >= 0) {
           gl.enableVertexAttribArray(positionLocation);
           gl.vertexAttribPointer(positionLocation, 2, gl.FLOAT, false, 0, 0);
@@ -263,29 +250,23 @@
         message.textContent = "";
       }
 
-      async function findShaders() {
-        const apiURL =
+      async function loadShaderList() {
+        const url =
           `https://api.github.com/repos/${GITHUB_USER}/${GITHUB_REPO}` +
           `/contents/${SHADER_FOLDER}?ref=${BRANCH}`;
 
-        const response = await fetch(apiURL);
-
+        const response = await fetch(url);
         if (!response.ok) {
-          throw new Error(`GitHub API returned HTTP ${response.status}:\n${apiURL}`);
+          throw new Error(`Could not list shaders: HTTP ${response.status}`);
         }
 
-        const entries = await response.json();
-
-        if (!Array.isArray(entries)) {
-          throw new Error("GitHub API did not return a folder listing.");
-        }
-
-        const shaders = entries
-          .filter(entry => entry.type === "file" && /\.glsl$/i.test(entry.name))
+        const files = await response.json();
+        const shaders = files
+          .filter(file => file.type === "file" && /\.glsl$/i.test(file.name))
           .sort((a, b) => a.name.localeCompare(b.name));
 
         if (!shaders.length) {
-          throw new Error(`No .glsl files found in ${SHADER_FOLDER}/.`);
+          throw new Error(`No GLSL files found in ${SHADER_FOLDER}.`);
         }
 
         picker.replaceChildren();
@@ -297,11 +278,9 @@
           picker.appendChild(option);
         }
 
-        const initialShader =
-          shaders.find(shader => shader.name === "FunTime.glsl") || shaders[0];
-
-        picker.value = initialShader.name;
-        await loadShader(initialShader.name);
+        const first = shaders.find(shader => shader.name === "FunTime.glsl") || shaders[0];
+        picker.value = first.name;
+        await loadShader(first.name);
       }
 
       picker.addEventListener("change", () => {
@@ -375,7 +354,7 @@
         requestAnimationFrame(render);
       }
 
-      findShaders().catch(error => {
+      loadShaderList().catch(error => {
         console.error(error);
         message.textContent = error.message;
       });

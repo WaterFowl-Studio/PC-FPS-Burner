@@ -1,7 +1,16 @@
+uniform vec4 iKey;
+
 mat2 rot(float t)
 {
     float c = cos(t), s = sin(t);
     return mat2(c, -s, s, c);
+}
+
+float hash21(vec2 p)
+{
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
 }
 
 vec3 wallpaper(vec2 p)
@@ -51,8 +60,7 @@ vec3 carpet(vec2 p)
         fract(0.1453 * float(v.x % (v.x ^ v.y)));
 
     return 0.5 * base *
-        sqrt(exp(sin(3.0 * p.x) * cos(2.0 * p.y)) +
-             3.0 + textureNoise);
+        sqrt(exp(sin(3.0 * p.x) * cos(2.0 * p.y)) + 3.0 + textureNoise);
 }
 
 vec3 shake(float t)
@@ -62,24 +70,30 @@ vec3 shake(float t)
          + vec3(0.0, 0.1 * sin(t), 0.0);
 }
 
-float hash21(vec2 p)
-{
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
-}
-
 void mainImage(out vec4 O, vec2 I)
 {
     vec2 uv = (2.0 * I - iResolution.xy) / iResolution.y;
-
-    // Mild lens distortion.
     uv *= 1.0 + 0.018 * dot(uv, uv);
 
     vec2 M = (2.0 * iMouse.xy - iResolution.xy) / iResolution.y;
 
-    // Lower camera position for a more first-person, room-level view.
-    vec3 camP = vec3(0.0, 6.0, 0.0) + shake(iTime) * 0.45;
+    // iKey: x=A/left, y=D/right, z=W/up, w=S/down.
+    vec2 moveInput = vec2(iKey.y - iKey.x, iKey.z - iKey.w);
+    float moveLength = length(moveInput);
+    if (moveLength > 1.0)
+        moveInput /= moveLength;
+
+    float speed = 5.0;
+    float travel = iTime * speed * moveInput.y;
+
+    // The corridor and its textures repeat every 32 world units.
+    float roomZ = mod(travel, 32.0);
+
+    // Strafing shifts the viewpoint across the corridor.
+    float sideMove = iTime * speed * moveInput.x;
+    float roomX = mod(sideMove + 48.0, 96.0) - 48.0;
+
+    vec3 camP = vec3(roomX, 6.0, roomZ) + shake(iTime) * 0.35;
     vec3 camV = normalize(vec3(uv.x, uv.y + 0.04, 1.15));
 
     if (iMouse.xy != vec2(0.0))
@@ -94,127 +108,69 @@ void mainImage(out vec4 O, vec2 I)
     float nearestHit = 1e20;
     vec3 hitP;
 
-    // Floor
+    // Floor.
     float rayD = -camP.y / camV.y;
     hitP = vec3(camV.xz * rayD + camP.xz, 0.0).xzy;
 
     if (camV.y < -0.001 && rayD > 0.0 && rayD < nearestHit)
     {
         nearestHit = rayD;
-        col = carpet(hitP.xz) * vec3(1.12, 1.08, 0.84);
+        col = carpet(hitP.xz);
     }
 
-    // Ceiling
+    // Ceiling.
     rayD = (20.0 - camP.y) / camV.y;
     hitP = vec3(camV.xz * rayD + camP.xz, 20.0).xzy;
 
     if (camV.y > 0.001 && rayD > 0.0 && rayD < nearestHit)
     {
         nearestHit = rayD;
-        col = ceiling(hitP.xz) * vec3(1.12, 1.08, 0.82);
+        col = ceiling(hitP.xz) * vec3(1.08, 1.04, 0.82);
     }
 
-    // Far wall
-    rayD = (64.0 - camP.z) / camV.z;
-    hitP = vec3(camV.xy * rayD + camP.xy, 64.0);
-
-    if (camV.z > 0.001 && rayD > 0.0 && rayD < nearestHit &&
-        hitP.y > 0.0 && hitP.y < 20.0)
+    // Repeating forward and backward end walls. Their pattern repeats,
+    // so the corridor appears endless as the camera walks.
+    if (abs(camV.z) > 0.001)
     {
-        nearestHit = rayD;
-        col = wallpaper(hitP.xy) *
-              (1.0 - 0.002 * distance(hitP.xy, vec2(-16.0, 8.0)));
+        float targetZ = camV.z > 0.0 ? 16.0 : 0.0;
+        rayD = (targetZ - camP.z) / camV.z;
+        hitP = vec3(camV.xy * rayD + camP.xy, targetZ);
+
+        if (rayD > 0.0 && rayD < nearestHit &&
+            hitP.y > 0.0 && hitP.y < 20.0)
+        {
+            nearestHit = rayD;
+            col = wallpaper(hitP.xy);
+        }
     }
 
-    // Left wall
-    rayD = (-48.0 - camP.x) / camV.x;
-    hitP = vec3(camV.zy * rayD + camP.zy, -48.0).zyx;
-
-    if (camV.x < -0.001 && rayD > 0.0 && rayD < nearestHit &&
-        hitP.z > 28.0 && hitP.z < 44.0 &&
-        hitP.y > 0.0 && hitP.y < 20.0)
+    // Long side walls.
+    if (abs(camV.x) > 0.001)
     {
-        nearestHit = rayD;
-        col = wallpaper(hitP.zy) *
-              (1.0 + 0.12 - 0.004 * abs(hitP.z + 64.0));
+        float sideX = camV.x > 0.0 ? 12.0 : -12.0;
+        rayD = (sideX - camP.x) / camV.x;
+        hitP = vec3(sideX, camV.y * rayD + camP.y,
+                    camV.z * rayD + camP.z);
+
+        if (rayD > 0.0 && rayD < nearestHit &&
+            hitP.y > 0.0 && hitP.y < 20.0)
+        {
+            nearestHit = rayD;
+            col = wallpaper(vec2(hitP.z, hitP.y));
+        }
     }
 
-    // Side of far wall
-    rayD = (-16.0 - camP.x) / camV.x;
-    hitP = vec3(camV.zy * rayD + camP.zy, -16.0).zyx;
-
-    if (camV.x < -0.001 && rayD > 0.0 && rayD < nearestHit &&
-        hitP.z > 40.0 && hitP.z < 41.0 &&
-        hitP.y > 0.0 && hitP.y < 18.0)
-    {
-        nearestHit = rayD;
-        col = wallpaper(hitP.zy);
-    }
-
-    // Far wall section
-    rayD = (40.0 - camP.z) / camV.z;
-    hitP = vec3(camV.xy * rayD + camP.xy, 40.0);
-
-    if (camV.z > 0.001 && rayD > 0.0 && rayD < nearestHit &&
-        hitP.x > -48.0 && hitP.x < -16.0 &&
-        hitP.y > 0.0 && hitP.y < 18.0)
-    {
-        nearestHit = rayD;
-        col = wallpaper(hitP.xy) *
-              (0.9 - 0.003 * abs(hitP.x - 48.0));
-    }
-
-    // Side of left wall
-    rayD = (28.0 - camP.z) / camV.z;
-    hitP = vec3(camV.xy * rayD + camP.xy, 28.0);
-
-    if (camV.z > 0.001 && rayD > 0.0 && rayD < nearestHit &&
-        hitP.x < -48.0 && hitP.y > 0.0 && hitP.y < 20.0)
-    {
-        nearestHit = rayD;
-        col = vec3(0.5, 0.48, 0.25) - 0.01 * hitP.y;
-    }
-
-    // Side of near wall
-    rayD = (-16.0 - camP.x) / camV.x;
-    hitP = vec3(camV.zy * rayD + camP.zy, -16.0).zyx;
-
-    if (camV.x < -0.001 && rayD > 0.0 && rayD < nearestHit &&
-        hitP.z > 8.0 && hitP.z < 9.0 &&
-        hitP.y > 0.0 && hitP.y < 20.0)
-    {
-        nearestHit = rayD;
-        col = mix(col, wallpaper(hitP.zy), min(6.0 * hitP.y, 1.0));
-    }
-
-    // Near wall
-    rayD = (8.0 - camP.z) / camV.z;
-    hitP = vec3(camV.xy * rayD + camP.xy, 8.0);
-
-    if (camV.z < -0.001 && rayD > 0.0 && rayD < nearestHit &&
-        (hitP.x > 0.0 || hitP.x < -16.0) &&
-        hitP.y > 0.0 && hitP.y < 20.0)
-    {
-        nearestHit = rayD;
-        col = mix(col, wallpaper(hitP.xy), min(6.0 * hitP.y, 1.0));
-    }
-
-    // Warm, uneven fluorescent lighting.
-    float lightFlicker = 0.97 + 0.03 * sin(iTime * 7.0)
-                              + 0.015 * sin(iTime * 17.3);
-    float distanceFade = 1.0 / (1.0 + 0.00045 * nearestHit * nearestHit);
-    col *= lightFlicker * (0.72 + 0.28 * distanceFade);
+    // Fluorescent warmth, subtle flicker, and distance haze.
+    float flicker = 0.97 + 0.025 * sin(iTime * 7.0)
+                         + 0.012 * sin(iTime * 17.3);
+    float haze = 1.0 / (1.0 + 0.00045 * nearestHit * nearestHit);
+    col *= flicker * (0.72 + 0.28 * haze);
     col *= vec3(1.08, 1.02, 0.80);
 
-    // Soft camera-like edge falloff.
     float vignette = 1.0 - 0.18 * dot(uv, uv);
     col *= clamp(vignette, 0.68, 1.0);
+    col += (hash21(I + floor(iTime * 24.0)) - 0.5) * 0.035;
 
-    // Fine sensor grain.
-    float grain = hash21(I + floor(iTime * 24.0)) - 0.5;
-    col += grain * 0.035;
-
-    // Slightly soften and desaturate the image for a camera-recorded look.
     float luma = dot(col, vec3(0.299, 0.587, 0.114));
     col = mix(col, vec3(luma), 0.12);
     col = col / (1.0 + max(col, vec3(0.0)) * 0.12);

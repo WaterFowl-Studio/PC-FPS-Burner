@@ -17,6 +17,7 @@
       display: block;
       width: 100%;
       height: 100%;
+      touch-action: none;
     }
 
     #uk-clock {
@@ -113,40 +114,27 @@
       let frame = 0;
       let startTime = performance.now();
 
-      const mouse = {
-        x: 0,
-        y: 0,
-        clickX: 0,
-        clickY: 0,
-        down: false
-      };
+      const keys = new Set();
+      const mouse = { x: 0, y: 0 };
 
-      function updateMousePosition(event) {
+      window.addEventListener("keydown", event => {
+        const key = event.key.toLowerCase();
+        if (["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(key)) {
+          event.preventDefault();
+          keys.add(key);
+        }
+      });
+
+      window.addEventListener("keyup", event => {
+        keys.delete(event.key.toLowerCase());
+      });
+
+      window.addEventListener("blur", () => keys.clear());
+
+      canvas.addEventListener("pointermove", event => {
         const rect = canvas.getBoundingClientRect();
-        const scaleX = canvas.width / rect.width;
-        const scaleY = canvas.height / rect.height;
-
-        mouse.x = (event.clientX - rect.left) * scaleX;
-        mouse.y = (rect.bottom - event.clientY) * scaleY;
-      }
-
-      canvas.addEventListener("pointermove", updateMousePosition);
-
-      canvas.addEventListener("pointerdown", event => {
-        updateMousePosition(event);
-        mouse.down = true;
-        mouse.clickX = mouse.x;
-        mouse.clickY = mouse.y;
-        canvas.setPointerCapture?.(event.pointerId);
-      });
-
-      canvas.addEventListener("pointerup", event => {
-        updateMousePosition(event);
-        mouse.down = false;
-      });
-
-      canvas.addEventListener("pointercancel", () => {
-        mouse.down = false;
+        mouse.x = (event.clientX - rect.left) / rect.width;
+        mouse.y = (rect.bottom - event.clientY) / rect.height;
       });
 
       function compileShader(type, source) {
@@ -171,22 +159,19 @@
           `${BRANCH}/${SHADER_FOLDER}/${encodeURIComponent(filename)}`;
 
         const response = await fetch(shaderURL);
-
         if (!response.ok) {
-          throw new Error(
-            `Could not load ${filename} (HTTP ${response.status}).\n${shaderURL}`
-          );
+          throw new Error(`Could not load ${filename} (HTTP ${response.status}).\n${shaderURL}`);
         }
 
         let shaderCode = await response.text();
 
+        // Remove a common Shadertoy precision block that conflicts with our header.
         shaderCode = shaderCode.replace(
-          /#ifdef\s+GL_ES\s*[\s\S]*?#endif/g,
+          /^\s*#ifdef\s+GL_ES\s*\n\s*precision\s+\w+\s+float\s*;\s*\n\s*#endif\s*/gm,
           ""
         );
 
-        // WebGL GLSL ES does not accept HW_PERFORMANCE as an undefined
-        // identifier in a #if expression. Normalize these comparisons.
+        // Normalize this unsupported Shadertoy-style conditional.
         shaderCode = shaderCode.replace(
           /^\s*#if\s+HW_PERFORMANCE\s*==\s*\d+\s*$/gm,
           "#if 1"
@@ -200,6 +185,7 @@
           uniform float iTime;
           uniform int iFrame;
           uniform vec4 iMouse;
+          uniform vec4 iKey;
 
           out vec4 outputColor;
 
@@ -234,11 +220,9 @@
           throw new Error(error);
         }
 
-        if (program) {
-          gl.deleteProgram(program);
-        }
-
+        if (program) gl.deleteProgram(program);
         program = nextProgram;
+
         gl.useProgram(program);
 
         if (!vertexBuffer) {
@@ -257,7 +241,6 @@
         }
 
         const positionLocation = gl.getAttribLocation(program, "position");
-
         if (positionLocation >= 0) {
           gl.enableVertexAttribArray(positionLocation);
           gl.vertexAttribPointer(positionLocation, 2, gl.FLOAT, false, 0, 0);
@@ -274,13 +257,11 @@
           `/contents/${SHADER_FOLDER}?ref=${BRANCH}`;
 
         const response = await fetch(apiURL);
-
         if (!response.ok) {
           throw new Error(`GitHub API returned HTTP ${response.status}:\n${apiURL}`);
         }
 
         const entries = await response.json();
-
         if (!Array.isArray(entries)) {
           throw new Error("GitHub API did not return a folder listing.");
         }
@@ -289,7 +270,7 @@
           .filter(entry => entry.type === "file" && /\.glsl$/i.test(entry.name))
           .sort((a, b) => a.name.localeCompare(b.name));
 
-        if (shaders.length === 0) {
+        if (!shaders.length) {
           throw new Error(`No .glsl files found in ${SHADER_FOLDER}/.`);
         }
 
@@ -302,14 +283,13 @@
           picker.appendChild(option);
         }
 
-        const cubesShader = shaders.find(shader => shader.name === "Cubes.glsl");
+        const initialShader =
+          shaders.find(shader => shader.name === "Cubes.glsl") ||
+          shaders.find(shader => shader.name === "FunTime.glsl") ||
+          shaders[0];
 
-        if (!cubesShader) {
-          throw new Error("Cubes.glsl was not found in the Shaders folder.");
-        }
-
-        picker.value = cubesShader.name;
-        await loadShader(cubesShader.name);
+        picker.value = initialShader.name;
+        await loadShader(initialShader.name);
       }
 
       picker.addEventListener("change", () => {
@@ -338,20 +318,14 @@
         if (program) {
           gl.useProgram(program);
 
-          const resolutionLocation =
-            gl.getUniformLocation(program, "iResolution");
-          if (resolutionLocation !== null) {
-            gl.uniform3f(
-              resolutionLocation,
-              canvas.width,
-              canvas.height,
-              1
-            );
+          const resolution = gl.getUniformLocation(program, "iResolution");
+          if (resolution !== null) {
+            gl.uniform3f(resolution, canvas.width, canvas.height, 1);
           }
 
-          const timeLocation = gl.getUniformLocation(program, "iTime");
-          if (timeLocation !== null) {
-            gl.uniform1f(timeLocation, (now - startTime) / 1000);
+          const time = gl.getUniformLocation(program, "iTime");
+          if (time !== null) {
+            gl.uniform1f(time, (now - startTime) / 1000);
           }
 
           const frameLocation = gl.getUniformLocation(program, "iFrame");
@@ -363,10 +337,22 @@
           if (mouseLocation !== null) {
             gl.uniform4f(
               mouseLocation,
-              mouse.x,
-              mouse.y,
-              mouse.down ? mouse.clickX : 0,
-              mouse.down ? mouse.clickY : 0
+              mouse.x * canvas.width,
+              mouse.y * canvas.height,
+              0,
+              0
+            );
+          }
+
+          const keyLocation = gl.getUniformLocation(program, "iKey");
+          if (keyLocation !== null) {
+            const held = key => keys.has(key) ? 1 : 0;
+            gl.uniform4f(
+              keyLocation,
+              Math.max(held("a"), held("arrowleft")),
+              Math.max(held("d"), held("arrowright")),
+              Math.max(held("w"), held("arrowup")),
+              Math.max(held("s"), held("arrowdown"))
             );
           }
 

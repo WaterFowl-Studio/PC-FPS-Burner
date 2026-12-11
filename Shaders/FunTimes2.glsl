@@ -1,4 +1,5 @@
-uniform vec4 iKey;
+// iKey is declared by index.html:
+// x=A/left, y=D/right, z=W/up, w=S/down.
 
 mat2 rot(float t)
 {
@@ -77,19 +78,18 @@ void mainImage(out vec4 O, vec2 I)
 
     vec2 M = (2.0 * iMouse.xy - iResolution.xy) / iResolution.y;
 
-    // iKey: x=A/left, y=D/right, z=W/up, w=S/down.
+    // iKey is supplied by index.html:
+    // x=A/left, y=D/right, z=W/up, w=S/down.
     vec2 moveInput = vec2(iKey.y - iKey.x, iKey.z - iKey.w);
     float moveLength = length(moveInput);
+
     if (moveLength > 1.0)
         moveInput /= moveLength;
 
     float speed = 5.0;
     float travel = iTime * speed * moveInput.y;
-
-    // The corridor and its textures repeat every 32 world units.
     float roomZ = mod(travel, 32.0);
 
-    // Strafing shifts the viewpoint across the corridor.
     float sideMove = iTime * speed * moveInput.x;
     float roomX = mod(sideMove + 48.0, 96.0) - 48.0;
 
@@ -108,7 +108,7 @@ void mainImage(out vec4 O, vec2 I)
     float nearestHit = 1e20;
     vec3 hitP;
 
-    // Floor.
+    // Floor
     float rayD = -camP.y / camV.y;
     hitP = vec3(camV.xz * rayD + camP.xz, 0.0).xzy;
 
@@ -118,7 +118,7 @@ void mainImage(out vec4 O, vec2 I)
         col = carpet(hitP.xz);
     }
 
-    // Ceiling.
+    // Ceiling
     rayD = (20.0 - camP.y) / camV.y;
     hitP = vec3(camV.xz * rayD + camP.xz, 20.0).xzy;
 
@@ -128,8 +128,7 @@ void mainImage(out vec4 O, vec2 I)
         col = ceiling(hitP.xz) * vec3(1.08, 1.04, 0.82);
     }
 
-    // Repeating forward and backward end walls. Their pattern repeats,
-    // so the corridor appears endless as the camera walks.
+    // Repeating end walls
     if (abs(camV.z) > 0.001)
     {
         float targetZ = camV.z > 0.0 ? 16.0 : 0.0;
@@ -144,12 +143,13 @@ void mainImage(out vec4 O, vec2 I)
         }
     }
 
-    // Long side walls.
+    // Corridor side walls
     if (abs(camV.x) > 0.001)
     {
         float sideX = camV.x > 0.0 ? 12.0 : -12.0;
         rayD = (sideX - camP.x) / camV.x;
-        hitP = vec3(sideX, camV.y * rayD + camP.y,
+        hitP = vec3(sideX,
+                    camV.y * rayD + camP.y,
                     camV.z * rayD + camP.z);
 
         if (rayD > 0.0 && rayD < nearestHit &&
@@ -160,13 +160,15 @@ void mainImage(out vec4 O, vec2 I)
         }
     }
 
-    // Fluorescent warmth, subtle flicker, and distance haze.
+    // Warm fluorescent lighting and distance haze
     float flicker = 0.97 + 0.025 * sin(iTime * 7.0)
                          + 0.012 * sin(iTime * 17.3);
     float haze = 1.0 / (1.0 + 0.00045 * nearestHit * nearestHit);
+
     col *= flicker * (0.72 + 0.28 * haze);
     col *= vec3(1.08, 1.02, 0.80);
 
+    // Camera-like vignette and sensor grain
     float vignette = 1.0 - 0.18 * dot(uv, uv);
     col *= clamp(vignette, 0.68, 1.0);
     col += (hash21(I + floor(iTime * 24.0)) - 0.5) * 0.035;

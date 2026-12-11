@@ -166,7 +166,6 @@
       async function loadShader(filename) {
         message.textContent = `Loading ${filename}…`;
 
-        // Load directly from this repository's raw GitHub file URL.
         const shaderURL =
           `https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_REPO}/` +
           `${BRANCH}/${SHADER_FOLDER}/${encodeURIComponent(filename)}`;
@@ -184,6 +183,13 @@
         shaderCode = shaderCode.replace(
           /#ifdef\s+GL_ES\s*[\s\S]*?#endif/g,
           ""
+        );
+
+        // WebGL GLSL ES does not accept HW_PERFORMANCE as an undefined
+        // identifier in a #if expression. Normalize these comparisons.
+        shaderCode = shaderCode.replace(
+          /^\s*#if\s+HW_PERFORMANCE\s*==\s*\d+\s*$/gm,
+          "#if 1"
         );
 
         const fragmentSource = `#version 300 es
@@ -296,8 +302,14 @@
           picker.appendChild(option);
         }
 
-        const seaShader = shaders.find(shader => shader.name === "Sea.glsl");
-        await loadShader(seaShader ? seaShader.name : shaders[0].name);
+        const cubesShader = shaders.find(shader => shader.name === "Cubes.glsl");
+
+        if (!cubesShader) {
+          throw new Error("Cubes.glsl was not found in the Shaders folder.");
+        }
+
+        picker.value = cubesShader.name;
+        await loadShader(cubesShader.name);
       }
 
       picker.addEventListener("change", () => {

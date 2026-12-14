@@ -40,7 +40,11 @@
   <canvas id="scene"></canvas>
 
   <script>
+    "use strict";
+
     const clock = document.getElementById("clock");
+    const canvas = document.getElementById("scene");
+    const ctx = canvas.getContext("2d");
 
     function updateClock() {
       clock.textContent = new Intl.DateTimeFormat("en-GB", {
@@ -52,117 +56,112 @@
       }).format(new Date());
     }
 
-    updateClock();
-    setInterval(updateClock, 1000);
+    function draw() {
+      const width = window.innerWidth;
+      const height = window.innerHeight;
+      const center = width * 0.5;
+      const horizon = height * 0.43;
 
-    const canvas = document.getElementById("scene");
-    const ctx = canvas.getContext("2d");
+      ctx.clearRect(0, 0, width, height);
+
+      // Ceiling
+      ctx.fillStyle = "#696247";
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(width, 0);
+      ctx.lineTo(width * 0.69, horizon);
+      ctx.lineTo(width * 0.31, horizon);
+      ctx.closePath();
+      ctx.fill();
+
+      // Floor
+      ctx.fillStyle = "#75623b";
+      ctx.beginPath();
+      ctx.moveTo(0, height);
+      ctx.lineTo(width, height);
+      ctx.lineTo(width * 0.69, horizon);
+      ctx.lineTo(width * 0.31, horizon);
+      ctx.closePath();
+      ctx.fill();
+
+      // Side walls
+      ctx.fillStyle = "#c0b47c";
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(width * 0.31, horizon);
+      ctx.lineTo(width * 0.31, height * 0.81);
+      ctx.lineTo(0, height);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = "#a99c68";
+      ctx.beginPath();
+      ctx.moveTo(width, 0);
+      ctx.lineTo(width * 0.69, horizon);
+      ctx.lineTo(width * 0.69, height * 0.81);
+      ctx.lineTo(width, height);
+      ctx.closePath();
+      ctx.fill();
+
+      // Distant corridor opening
+      ctx.fillStyle = "#514a32";
+      ctx.fillRect(width * 0.31, horizon, width * 0.38, height * 0.38);
+
+      ctx.fillStyle = "#b8aa70";
+      ctx.fillRect(width * 0.35, horizon + height * 0.015, width * 0.30, height * 0.34);
+
+      // Floor perspective seams
+      ctx.strokeStyle = "rgba(45, 37, 20, 0.22)";
+      ctx.lineWidth = 2;
+
+      for (let i = -3; i <= 3; i++) {
+        ctx.beginPath();
+        ctx.moveTo(center + i * 12, horizon + height * 0.04);
+        ctx.lineTo(center + i * width * 0.22, height);
+        ctx.stroke();
+      }
+
+      // Warm light glow
+      const glow = ctx.createRadialGradient(
+        center, height * 0.08, 2,
+        center, height * 0.08, width * 0.42
+      );
+      glow.addColorStop(0, "rgba(255, 247, 195, 0.42)");
+      glow.addColorStop(1, "rgba(255, 247, 195, 0)");
+
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, width, height * 0.7);
+
+      // Fluorescent light
+      ctx.fillStyle = "#fff8d9";
+      ctx.fillRect(width * 0.43, height * 0.12, width * 0.14, Math.max(8, height * 0.018));
+
+      // Vignette
+      const vignette = ctx.createRadialGradient(
+        center, height * 0.48, Math.min(width, height) * 0.18,
+        center, height * 0.48, Math.max(width, height) * 0.72
+      );
+      vignette.addColorStop(0, "rgba(0, 0, 0, 0)");
+      vignette.addColorStop(1, "rgba(0, 0, 0, 0.38)");
+
+      ctx.fillStyle = vignette;
+      ctx.fillRect(0, 0, width, height);
+    }
 
     function resize() {
       const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.floor(innerWidth * pixelRatio);
-      canvas.height = Math.floor(innerHeight * pixelRatio);
-      canvas.style.width = innerWidth + "px";
-      canvas.style.height = innerHeight + "px";
+
+      canvas.width = Math.floor(window.innerWidth * pixelRatio);
+      canvas.height = Math.floor(window.innerHeight * pixelRatio);
+      canvas.style.width = window.innerWidth + "px";
+      canvas.style.height = window.innerHeight + "px";
+
       ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
       draw();
     }
 
-    function draw() {
-      const w = innerWidth;
-      const h = innerHeight;
-      const horizon = h * 0.43;
-      const center = w * 0.5;
-
-      ctx.clearRect(0, 0, w, h);
-
-      // Warm backrooms-colored background.
-      ctx.fillStyle = "#b5a66e";
-      ctx.fillRect(0, 0, w, h);
-
-      // Ceiling.
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(w, 0);
-      ctx.lineTo(w * 0.69, horizon);
-      ctx.lineTo(w * 0.31, horizon);
-      ctx.closePath();
-      ctx.fillStyle = "#696247";
-      ctx.fill();
-
-      // Floor.
-      ctx.beginPath();
-      ctx.moveTo(0, h);
-      ctx.lineTo(w, h);
-      ctx.lineTo(w * 0.69, horizon);
-      ctx.lineTo(w * 0.31, horizon);
-      ctx.closePath();
-      ctx.fillStyle = "#75623b";
-      ctx.fill();
-
-      // Left and right walls.
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(w * 0.31, horizon);
-      ctx.lineTo(w * 0.31, h * 0.81);
-      ctx.lineTo(0, h);
-      ctx.closePath();
-      ctx.fillStyle = "#c0b47c";
-      ctx.fill();
-
-      ctx.beginPath();
-      ctx.moveTo(w, 0);
-      ctx.lineTo(w * 0.69, horizon);
-      ctx.lineTo(w * 0.69, h * 0.81);
-      ctx.lineTo(w, h);
-      ctx.closePath();
-      ctx.fillStyle = "#a99c68";
-      ctx.fill();
-
-      // Distant connecting wall/opening.
-      ctx.fillStyle = "#514a32";
-      ctx.fillRect(w * 0.31, horizon, w * 0.38, h * 0.38);
-
-      ctx.fillStyle = "#b8aa70";
-      ctx.fillRect(w * 0.35, horizon + h * 0.015, w * 0.30, h * 0.34);
-
-      // Perspective seams on the floor.
-      ctx.strokeStyle = "rgba(45, 37, 20, 0.22)";
-      ctx.lineWidth = 2;
-      for (let i = -3; i <= 3; i++) {
-        ctx.beginPath();
-        ctx.moveTo(center + i * 12, horizon + h * 0.04);
-        ctx.lineTo(center + i * w * 0.22, h);
-        ctx.stroke();
-      }
-
-      // Ceiling fluorescent light glow.
-      const glow = ctx.createRadialGradient(
-        center, h * 0.08, 2,
-        center, h * 0.08, w * 0.42
-      );
-      glow.addColorStop(0, "rgba(255, 247, 195, 0.42)");
-      glow.addColorStop(1, "rgba(255, 247, 195, 0)");
-      ctx.fillStyle = glow;
-      ctx.fillRect(0
-2b9
-, 0, w, h * 0.7);
-
-      // Visible ceiling light.
-      ctx.fillStyle = "#fff8d9";
-      ctx.fillRect(w * 0.43, h * 0.12, w * 0.14, Math.max(8, h * 0.018));
-
-      // Subtle dark vignette.
-      const vignette = ctx.createRadialGradient(
-        center, h * 0.48, Math.min(w, h) * 0.18,
-        center, h * 0.48, Math.max(w, h) * 0.72
-      );
-      vignette.addColorStop(0, "rgba(0,0,0,0)");
-      vignette.addColorStop(1, "rgba(0,0,0,0.38)");
-      ctx.fillStyle = vignette;
-      ctx.fillRect(0, 0, w, h);
-    }
-
+    updateClock();
+    setInterval(updateClock, 1000);
     window.addEventListener("resize", resize);
     resize();
   </script>

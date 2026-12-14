@@ -145,6 +145,7 @@ void main() {
 
     let fpsFrameCount = 0;
     let fpsLastUpdate = performance.now();
+    let fps = 0;
 
     let mouseX = 0;
     let mouseY = 0;
@@ -172,8 +173,6 @@ void main() {
     }
 
     function makeFragmentSource(source) {
-
-1000
       let body = source.replace(/^\uFEFF/, "");
       body = body.replace(/^\s*#version\s+300\s+es\s*/m, "");
 
@@ -308,9 +307,7 @@ void main() {
 
       updateMouse(event);
 
-      // Keep both click coordinates positive, including at the canvas edg
-1000
-es.
+      // Keep both click coordinates positive, including at the canvas edges.
       clickX = Math.max(1, mouseX);
       clickY = Math.max(1, mouseY);
       mouseDown = true;
@@ -404,9 +401,9 @@ es.
         fpsFrameCount++;
         const elapsed = now - fpsLastUpdate;
 
-        if (elapsed >= 500) {
-          fpsElement.textContent =
-            Math.round((fpsFrameCount * 1000) / elapsed) + " FPS";
+        if (elapsed >= 1000) {
+          fps = Math.round((fpsFrameCount * 1000) / elapsed);
+          fpsElement.textContent = fps + " FPS";
           fpsFrameCount = 0;
           fpsLastUpdate = now;
         }
@@ -426,20 +423,26 @@ es.
         OWNER + "/" + REPO + "/" + BRANCH +
         "/Shaders/" + encodeURIComponent(filename);
 
-      const response = await fetch(url);
-      if (!response.ok) {
-        throw new Error(
-          "Could not fetch " + filename + ": HTTP " + response.status
-        );
+      try {
+        const response = await fetch(url);
+        if (!response.ok) {
+          throw new Error(
+            "Could not fetch " + filename + ": HTTP " + response.status
+          );
+        }
+
+        const source = await response.text();
+
+        // Ignore an older request if the user selected another shader meanwhile.
+        if (requestId !== loadSequence) return;
+
+        useShader(source);
+        status.textContent = "";
+      } catch (error) {
+        if (requestId === loadSequence) {
+          status.textContent = error.message;
+        }
       }
-
-      const source = await response.text();
-
-      // Ignore an older request if the user selected another shader meanwhile.
-      if (requestId !== loadSequence) return;
-
-      useShader(source);
-      status.textContent = "";
     }
 
     async function loadShaderList() {
@@ -450,46 +453,48 @@ es.
 
       status.textContent = "Loading shader list…";
 
-      const response = await fetch(url);
-      if (!response.ok) {
-        throw new Error(
-          "Could not load the Shaders folder: HTTP " + response.status
-        );
+      try {
+        const response = await fetch(url);
+        if (!response.ok) {
+          throw new Error(
+            "Could not load the Shaders folder: HTTP " + response.status
+          );
+        }
+
+        const files = await response.json();
+        if (!Array.isArray(files)) {
+          throw new Error("The GitHub API did not return a shader file list.");
+        }
+
+        const shaders = files
+          .filter(file =>
+            file.type === "file" &&
+            typeof file.name === "string" &&
+            file.name.toLowerCase().endsWith(".glsl")
+          )
+          .sort((a, b) => a.name.localeCompare(b.name));
+
+        if (shaders.length === 0) {
+          throw new Error("No .glsl files found in the Shaders folder.");
+        }
+
+        picker.replaceChildren();
+
+        for (const file of shaders) {
+          const option = document.createElement("option");
+          option.value = file.name;
+          option.textContent = file.name;
+          picker.appendChild(option);
+        }
+
+        picker.value = shaders.some(file => file.name === "FunTimes2.glsl")
+          ? "FunTimes2.glsl"
+          : shaders[0].name;
+
+        await loadShader(picker.value);
+      } catch (error) {
+        status.textContent = error.message;
       }
-
-      const files = await response.json();
-      if (!Array.isArray(files)) {
-        throw new Error("The GitHub API di
-472
-d not return a shader file list.");
-      }
-
-      const shaders = files
-        .filter(file =>
-          file.type === "file" &&
-          typeof file.name === "string" &&
-          file.name.toLowerCase().endsWith(".glsl")
-        )
-        .sort((a, b) => a.name.localeCompare(b.name));
-
-      if (shaders.length === 0) {
-        throw new Error("No .glsl files found in the Shaders folder.");
-      }
-
-      picker.replaceChildren();
-
-      for (const file of shaders) {
-        const option = document.createElement("option");
-        option.value = file.name;
-        option.textContent = file.name;
-        picker.appendChild(option);
-      }
-
-      picker.value = shaders.some(file => file.name === "FunTimes2.glsl")
-        ? "FunTimes2.glsl"
-        : shaders[0].name;
-
-      await loadShader(picker.value);
     }
 
     picker.addEventListener("change", () => {

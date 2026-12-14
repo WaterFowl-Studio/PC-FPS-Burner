@@ -1,371 +1,415 @@
-// Created by Reinder Nijhoff 2014
-// Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International License.
-// @reindernijhoff
-//
-// https://www.shadertoy.com/view/Xtf3zn
-//
-// Tokyo by night in the rain. The car model is made by Eiffie
-// (Shiny Toy': https://www.shadertoy.com/view/ldsGWB). 
-// I have never been in Tokyo btw.
+//#define CARS
+#define I_MAX 70
 
-#define BUMPMAP
-#define MARCHSTEPS 128
-#define MARCHSTEPSREFLECTION 48
-#define LIGHTINTENSITY 5.
-
-//----------------------------------------------------------------------
-
-const vec3 backgroundColor = vec3(0.2,0.4,0.6) * 0.09;
-#define time (iTime + 90.)
-
-//----------------------------------------------------------------------
-// noises
-
-float hash( float n ) {
-    return fract(sin(n)*687.3123);
+float rand(vec2 n) {
+  return fract(sin((n.x*1e2+n.y*1e4+1475.4526)*1e-4)*1e6);
 }
 
-float noise( in vec2 x ) {
-    vec2 p = floor(x);
-    vec2 f = fract(x);
-    f = f*f*(3.0-2.0*f);
-    float n = p.x + p.y*157.0;
-    return mix(mix( hash(n+  0.0), hash(n+  1.0),f.x),
-               mix( hash(n+157.0), hash(n+158.0),f.x),f.y);
+float noise(vec2 p)
+{
+    p = floor(p*200.0);
+	return rand(p);
 }
-
-const mat2 m2 = mat2( 0.80, -0.60, 0.60, 0.80 );
-
-float fbm( vec2 p ) {
-    float f = 0.0;
-    f += 0.5000*noise( p ); p = m2*p*2.02;
-    f += 0.2500*noise( p ); p = m2*p*2.03;
-    f += 0.1250*noise( p ); p = m2*p*2.01;
-//    f += 0.0625*noise( p );
+vec3 polygonXY(float z,vec2 vert1, vec2 vert2, vec3 camPos,vec3 rayDir){
+    float t = -(camPos.z-z)/rayDir.z;
+    vec2 cross = camPos.xy + rayDir.xy*t;
+    if (cross.x>min(vert1.x,vert2.x) && 
+        cross.x<max(vert1.x,vert2.x) &&
+       	cross.y>min(vert1.y,vert2.y) &&
+       	cross.y<max(vert1.y,vert2.y) &&
+       dot(rayDir,vec3(cross,z)-camPos)>0.0){
+        	float dist = length(camPos-vec3(cross,z));
+            return vec3(dist, cross.x-min(vert1.x,vert2.x),cross.y-min(vert1.y,vert2.y));
+        }
     
-    return f/0.9375;
+    return vec3(101.0,0.0,0.0);
 }
-
-//----------------------------------------------------------------------
-// distance primitives
-
-float udRoundBox( vec3 p, vec3 b, float r ) {
-  return length(max(abs(p)-b,0.0))-r;
-}
-
-float sdBox( in vec3 p, in vec3 b ) {
-    vec3 d = abs(p) - b;
-    return min(max(d.x,max(d.y,d.z)),0.0) + length(max(d,0.0));
-}
-
-float sdSphere( in vec3 p, in float s ) {
-    return length(p)-s;
-}
-
-float sdCylinder( in vec3 p, in vec2 h ) {
-    vec2 d = abs(vec2(length(p.xz),p.y)) - h;
-    return min(max(d.x,d.y),0.0) + length(max(d,0.0));
-}
-
-//----------------------------------------------------------------------
-// distance operators
-
-float opU( float d2, float d1 ) { return min( d1,d2); }
-float opS( float d2, float d1 ) { return max(-d1,d2); }
-float smin( float a, float b, float k ) { return -log(exp(-k*a)+exp(-k*b))/k; } //from iq
-
-//----------------------------------------------------------------------
-// Map functions
-
-// car model is made by Eiffie
-// shader 'Shiny Toy': https://www.shadertoy.com/view/ldsGWB
-
-float mapCar(in vec3 p0){ 
-	vec3 p=p0+vec3(0.0,1.24,0.0);
-	float r=length(p.yz);
-	float d= length(max(vec3(abs(p.x)-0.35,r-1.92,-p.y+1.4),0.0))-0.05;
-	d=max(d,p.z-1.0);
-	p=p0+vec3(0.0,-0.22,0.39);
-	p.xz=abs(p.xz)-vec2(0.5300,0.9600);p.x=abs(p.x);
-	r=length(p.yz);
-	d=smin(d,length(max(vec3(p.x-0.08,r-0.25,-p.y-0.08),0.0))-0.04,8.0);
-	d=max(d,-max(p.x-0.165,r-0.24));
-	float d2=length(vec2(max(p.x-0.13,0.0),r-0.2))-0.02;
-	d=min(d,d2);
-
-	return d;
-}
-
-float dL; // minimal distance to light
-
-float map( const in vec3 p ) {
-	vec3 pd = p;
-    float d;
+vec3 polygonYZ(float x,vec2 vert1, vec2 vert2, vec3 camPos,vec3 rayDir){
+    float t = -(camPos.x-x)/rayDir.x;
+    vec2 cross1 = camPos.yz + rayDir.yz*t;
+    if (cross1.x>min(vert1.x,vert2.x) && 
+        cross1.x<max(vert1.x,vert2.x) &&
+       	cross1.y>min(vert1.y,vert2.y) &&
+       	cross1.y<max(vert1.y,vert2.y)&&
+       dot(rayDir,vec3(x,cross1)-camPos)>0.0){
+        	float dist = length(camPos-vec3(x,cross1));
+            return vec3(dist, cross1.x-min(vert1.x,vert2.x),cross1.y-min(vert1.y,vert2.y));
+        }
     
-    pd.x = abs( pd.x );
-    pd.z *= -sign( p.x );
+    return vec3(101.0,0.0,0.0);
+}
+vec3 polygonXZ(float y,vec2 vert1, vec2 vert2, vec3 camPos,vec3 rayDir){
+    float t = -(camPos.y-y)/rayDir.y;
+    vec2 cross1 = camPos.xz + rayDir.xz*t;
+    if (cross1.x>min(vert1.x,vert2.x) && 
+        cross1.x<max(vert1.x,vert2.x) &&
+       	cross1.y>min(vert1.y,vert2.y) &&
+       	cross1.y<max(vert1.y,vert2.y)&&
+       dot(rayDir,vec3(cross1.x,y,cross1.y)-camPos)>0.0){
+        	float dist = length(camPos-vec3(cross1.x,y,cross1.y));
+            return vec3(dist, cross1.x-min(vert1.x,vert2.x),cross1.y-min(vert1.y,vert2.y));
+        }
     
-    float ch = hash( floor( (pd.z+18.*time)/40. ) );
-    float lh = hash( floor( pd.z/13. ) );
+    return vec3(101.0,0.0,0.0);
+}
+
+vec3 textureWall(vec2 pos, vec2 maxPos, vec2 squarer,float s,float height,float dist,vec3 rayDir,vec3 norm){
+    float randB = rand(squarer*2.0);
+    vec3 windowColor =(-0.4+randB*0.8)*vec3(0.3,0.3,0.0)+(-0.4+fract(randB*10.0)*0.8)*vec3(0.0,0.0,0.3)+(-0.4+fract(randB*10000.0)*0.8)*vec3(0.3,0.0,0.0);
+    float floorFactor = 1.0;
+    vec2 windowSize = vec2(0.65,0.35);
+    vec3 wallColor = s*(0.3+1.4*fract(randB*100.0))*vec3(0.1,0.1,0.1)+(-0.7+1.4*fract(randB*1000.0))*vec3(0.02,0.,0.);
+	wallColor*=1.3;
     
-    vec3 pdm = vec3( pd.x, pd.y, mod( pd.z, 10.) - 5. );
-    dL = sdSphere( vec3(pdm.x-8.1,pdm.y-4.5,pdm.z), 0.1 );
+    vec3 color = vec3(0.0);
+    vec3 conturColor = wallColor/1.5;
+    if (height<0.51){
+    	windowColor += vec3(0.3,0.3,0.0);
+        windowSize = vec2(0.4,0.4);
+        floorFactor = 0.0;
+
+    }
+    if (height<0.6){floorFactor = 0.0;}
+    if (height>0.75){
+    	windowColor += vec3(0.0,0.0,0.3);
+    }
+    windowColor*=1.5;
+    float wsize = 0.02;
+    wsize+=-0.007+0.014*fract(randB*75389.9365);
+    windowSize+= vec2(0.34*fract(randB*45696.9365),0.50*fract(randB*853993.5783));
     
-    dL = opU( dL, sdBox( vec3(pdm.x-12., pdm.y-9.5-lh,  mod( pd.z, 91.) - 45.5 ), vec3(0.2,4.5, 0.2) ) );
-    dL = opU( dL, sdBox( vec3(pdm.x-12., pdm.y-11.5+lh, mod( pd.z, 31.) - 15.5 ), vec3(0.22,5.5, 0.2) ) );
-    dL = opU( dL, sdBox( vec3(pdm.x-12., pdm.y-8.5-lh,  mod( pd.z, 41.) - 20.5 ), vec3(0.24,3.5, 0.2) ) );
-   
-    if( lh > 0.5 ) {
-	    dL = opU( dL, sdBox( vec3(pdm.x-12.5,pdm.y-2.75-lh,  mod( pd.z, 13.) - 6.5 ), vec3(0.1,0.25, 3.2) ) );
+    vec2 contur=vec2(0.0)+(fract(maxPos/2.0/wsize))*wsize;
+    if (contur.x<wsize){contur.x+=wsize;}
+    if (contur.y<wsize){contur.y+=wsize;}
+    
+	vec2 winPos = (pos-contur)/wsize/2.0-floor((pos-contur)/wsize/2.0);
+    
+    float numWin = floor((maxPos-contur)/wsize/2.0).x;
+    
+    if ( (maxPos.x>0.5&&maxPos.x<0.6) && ( ((pos-contur).x>wsize*2.0*floor(numWin/2.0)) && ((pos-contur).x<wsize*2.0+wsize*2.0*floor(numWin/2.0)) )){
+     	   return (0.9+0.2*noise(pos))*conturColor;
     }
     
-    vec3 pm = vec3( mod( pd.x + floor( pd.z * 4. )*0.25, 0.5 ) - 0.25, pd.y, mod( pd.z, 0.25 ) - 0.125 );
-	d = udRoundBox( pm, vec3( 0.245,0.1, 0.12 ), 0.005 ); 
-    
-    d = opS( d, -(p.x+8.) );
-    d = opU( d, pd.y );
-
-    vec3 pdc = vec3( pd.x, pd.y, mod( pd.z+18.*time, 40.) - 20. );
-    
-    // car
-    if( ch > 0.75 ) {
-        pdc.x += (ch-0.75)*4.;
-	    dL = opU( dL, sdSphere( vec3( abs(pdc.x-5.)-1.05, pdc.y-0.55, pdc.z ),    0.025 ) );
-	    dL = opU( dL, sdSphere( vec3( abs(pdc.x-5.)-1.2,  pdc.y-0.65,  pdc.z+6.05 ), 0.025 ) );
-
-        d = opU( d,  mapCar( (pdc-vec3(5.,-0.025,-2.3))*0.45 ) );
- 	}
-    
-    d = opU( d, 13.-pd.x );
-    d = opU( d, sdCylinder( vec3(pdm.x-8.5, pdm.y, pdm.z), vec2(0.075,4.5)) );
-    d = opU( d, dL );
-    
-	return d;
-}
-
-//----------------------------------------------------------------------
-
-vec3 calcNormalSimple( in vec3 pos ) {   
-    const vec2 e = vec2(1.0,-1.0)*0.005;
-
-    vec3 n = normalize( e.xyy*map( pos + e.xyy ) + 
-					    e.yyx*map( pos + e.yyx )   + 
-					    e.yxy*map( pos + e.yxy )   + 
-					    e.xxx*map( pos + e.xxx )   );  
-    return n;
-}
-
-vec3 calcNormal( in vec3 pos ) {
-    vec3 n = calcNormalSimple( pos );
-    if( pos.y > 0.12 ) return n;
-
-#ifdef BUMPMAP
-    vec2 oc = floor( vec2(pos.x+floor( pos.z * 4. )*0.25, pos.z) * vec2( 2., 4. ) );
-
-    if( abs(pos.x)<8. ) {
-		oc = pos.xz;
+    if ( (maxPos.x>0.6&&maxPos.x<0.7) &&( ( ((pos-contur).x>wsize*2.0*floor(numWin/3.0)) && ((pos-contur).x<wsize*2.0+wsize*2.0*floor(numWin/3.0)) )||
+                                          ( ((pos-contur).x>wsize*2.0*floor(numWin*2.0/3.0)) && ((pos-contur).x<wsize*2.0+wsize*2.0*floor(numWin*2.0/3.0)) )) ){
+     	   return (0.9+0.2*noise(pos))*conturColor;
     }
     
-     vec3 p = pos * 250.;
-   	 vec3 xn = 0.05*vec3(noise(p.xz)-0.5,0.,noise(p.zx)-0.5);
-     xn += 0.1*vec3(fbm(oc.xy)-0.5,0.,fbm(oc.yx)-0.5);
+    if ( (maxPos.x>0.7) &&( ( ((pos-contur).x>wsize*2.0*floor(numWin/4.0)) && ((pos-contur).x<wsize*2.0+wsize*2.0*floor(numWin/4.0)) )||
+                                          ( ((pos-contur).x>wsize*2.0*floor(numWin*2.0/4.0)) && ((pos-contur).x<wsize*2.0+wsize*2.0*floor(numWin*2.0/4.0)) )||
+                                          ( ((pos-contur).x>wsize*2.0*floor(numWin*3.0/4.0)) && ((pos-contur).x<wsize*2.0+wsize*2.0*floor(numWin*3.0/4.0)) )) ){
+     	   return (0.9+0.2*noise(pos))*conturColor;
+    }
+    if ((maxPos.x-pos.x<contur.x)||(maxPos.y-pos.y<contur.y+2.0*wsize)||(pos.x<contur.x)||(pos.y<contur.y)){
+            return (0.9+0.2*noise(pos))*conturColor;
+        
+    }
+    if (maxPos.x<0.14) {
+     	   return (0.9+0.2*noise(pos))*wallColor;
+    }
+    vec2 window = floor((pos-contur)/wsize/2.0);
+    float random = rand(squarer*s*maxPos.y+window);
+    float randomZ = rand(squarer*s*maxPos.y+floor(vec2((pos-contur).y,(pos-contur).y)/wsize/2.0));
+    float windows = floorFactor*sin(randomZ*5342.475379+(fract(975.568*randomZ)*0.15+0.05)*window.x);
     
-    n = normalize( xn + n );
+	float blH = 0.06*dist*600.0/iResolution.x/abs(dot(normalize(rayDir.xy),normalize(norm.xy)));
+    float blV = 0.06*dist*600.0/iResolution.x/sqrt(abs(1.0-pow(abs(rayDir.z),2.0)));
+    
+	windowColor +=vec3(1.0,1.0,1.0);
+    windowColor *= smoothstep(0.5-windowSize.x/2.0-blH,0.5-windowSize.x/2.0+blH,winPos.x);
+   	windowColor *= smoothstep(0.5+windowSize.x/2.0+blH,0.5+windowSize.x/2.0-blH,winPos.x);
+   	windowColor *= smoothstep(0.5-windowSize.y/2.0-blV,0.5-windowSize.y/2.0+blV,winPos.y);
+   	windowColor *= smoothstep(0.5+windowSize.y/2.0+blV,0.5+windowSize.y/2.0-blV,winPos.y);
+    
+    if ((random <0.05*(3.5-2.5*floorFactor))||(windows>0.65)){
+        	if (winPos.y<0.5) {windowColor*=(1.0-0.4*fract(random*100.0));}
+        	if ((winPos.y>0.5)&&(winPos.x<0.5)) {windowColor*=(1.0-0.4*fract(random*10.0));}
+            return (0.9+0.2*noise(pos))*wallColor+(0.9+0.2*noise(pos))*windowColor;
+
+
+    } 
+    else{
+        windowColor*=0.08*fract(10.0*random);
+    }
+    
+    return (0.9+0.2*noise(pos))*wallColor+windowColor;
+
+}
+
+vec3 textureRoof(vec2 pos, vec2 maxPos,vec2 squarer){
+    float wsize = 0.025;
+    float randB = rand(squarer*2.0);
+    vec3 wallColor = (0.3+1.4*fract(randB*100.0))*vec3(0.1,0.1,0.1)+(-0.7+1.4*fract(randB*1000.0))*vec3(0.02,0.,0.);
+	vec3 conturColor = wallColor*1.5/2.5;
+    vec2 contur = vec2(0.02);
+    if ((maxPos.x-pos.x<contur.x)||(maxPos.y-pos.y<contur.y)||(pos.x<contur.x)||(pos.y<contur.y)){
+            return (0.9+0.2*noise(pos))*conturColor;
+        
+    }
+    float step1 = 0.06+0.12*fract(randB*562526.2865);
+    pos -=step1;
+    maxPos -=step1*2.0;
+    if ((pos.x>0.0&&pos.y>0.0&&pos.x<maxPos.x&&pos.y<maxPos.y)&&((abs(maxPos.x-pos.x)<contur.x)||(abs(maxPos.y-pos.y)<contur.y)||(abs(pos.x)<contur.x)||(abs(pos.y)<contur.y))){
+            return (0.9+0.2*noise(pos))*conturColor;
+        
+    }
+    pos -=step1;
+    maxPos -=step1*2.0;
+    if ((pos.x>0.0&&pos.y>0.0&&pos.x<maxPos.x&&pos.y<maxPos.y)&&((abs(maxPos.x-pos.x)<contur.x)||(abs(maxPos.y-pos.y)<contur.y)||(abs(pos.x)<contur.x)||(abs(pos.y)<contur.y))){
+            return (0.9+0.2*noise(pos))*conturColor;
+        
+    }
+    pos -=step1;
+    maxPos -=step1*2.0;
+    if ((pos.x>0.0&&pos.y>0.0&&pos.x<maxPos.x&&pos.y<maxPos.y)&&((abs(maxPos.x-pos.x)<contur.x)||(abs(maxPos.y-pos.y)<contur.y)||(abs(pos.x)<contur.x)||(abs(pos.y)<contur.y))){
+            return (0.9+0.2*noise(pos))*conturColor;
+        
+    }
+    
+    return (0.9+0.2*noise(pos))*wallColor;
+    
+}
+vec3 cars(vec2 squarer, vec2 pos, float dist,float level){
+    vec3 color = vec3(0.0);
+    float carInten = 3.5/sqrt(dist);
+    float carRadis = 0.01; 
+    if (dist>2.0) {carRadis *= sqrt(dist/2.0);}
+    vec3 car1 = vec3(0.5,0.5,1.0);
+    vec3 car2 = vec3(1.0,0.1,0.1);
+    float carNumber = 0.5;
+    
+    float random = noise((level+1.0)*squarer*1.24435824);
+    for (int j=0;j<10; j++){
+        float i = 0.03+float(j)*0.094;
+        if(fract(random*5.0/i)>carNumber){color += car1*carInten*smoothstep(carRadis,0.0,length(pos - vec2(fract(i+iTime/4.0),0.025)));}
+        
+        if(fract(random*10.0/i)>carNumber){color += car2*carInten*smoothstep(carRadis,0.0,length(pos - vec2(fract(i-iTime/4.0),0.975)));}
+    	if(color.x>0.0) break;
+    }
+    for (int j=0;j<10; j++){
+        float i= 0.03+float(j)*0.094;
+        if(fract(random*5.0/i)>carNumber){color += car2*carInten*smoothstep(carRadis,0.0,length(pos - vec2(0.025,fract(i+iTime/4.0))));}
+        if(fract(random*10.0/i)>carNumber){color += car1*carInten*smoothstep(carRadis,0.0,length(pos - vec2(0.975,fract(i-iTime/4.0))));}
+        	if(color.x>0.0) break;
+
+    }
+    for (int j=0;j<10; j++){
+        float i = 0.03+0.047+float(j)*0.094;
+        if(fract(random*100.0/i)>carNumber){color += car1*carInten*smoothstep(carRadis,0.0,length(pos - vec2(fract(i+iTime/4.0),0.045)));}
+        if(fract(random*1000.0/i)>carNumber){color += car2*carInten*smoothstep(carRadis,0.0,length(pos - vec2(fract(i-iTime/4.0),0.955)));}
+        	if(color.x>0.0) break;
+
+    }
+    for (int j=0;j<10; j++){
+        float i = 0.03+0.047+float(j)*0.094;
+        if(fract(random*100.0/i)>carNumber){color += car2*carInten*smoothstep(carRadis,0.0,length(pos - vec2(0.045,fract(i+iTime/4.0))));}
+        if(fract(random*1000.0/i)>carNumber){color += car1*carInten*smoothstep(carRadis,0.0,length(pos - vec2(0.955,fract(i-iTime/4.0))));}
+        	if(color.x>0.0) break;
+
+    }
+    return color;
+}
+vec3 textureGround(vec2 squarer, vec2 pos,vec2 vert1,vec2 vert2,float dist){
+    vec3 color = (0.9+0.2*noise(pos))*vec3(0.1,0.15,0.1);
+    float randB = rand(squarer*2.0);
+
+    vec3 wallColor = (0.3+1.4*fract(randB*100.0))*vec3(0.1,0.1,0.1)+(-0.7+1.4*fract(randB*1000.0))*vec3(0.02,0.,0.);
+	float fund = 0.03;
+    float bl = 0.01;
+    float f = smoothstep(vert1.x-fund-bl,vert1.x-fund,pos.x);
+    f *= smoothstep(vert1.y-fund-bl,vert1.y-fund,pos.y);
+    f *= smoothstep(vert2.y+fund+bl,vert2.y+fund,pos.y);
+    f *= smoothstep(vert2.x+fund+bl,vert2.x+fund,pos.x);
+
+    pos -= 0.0;
+    vec2 maxPos = vec2(1.,1.);
+    vec2 contur = vec2(0.06,0.06);
+    if ((pos.x>0.0&&pos.y>0.0&&pos.x<maxPos.x&&pos.y<maxPos.y)&&((abs(maxPos.x-pos.x)<contur.x)||(abs(maxPos.y-pos.y)<contur.y)||(abs(pos.x)<contur.x)||(abs(pos.y)<contur.y))){
+            color =  vec3(0.1,0.1,0.1)*(0.9+0.2*noise(pos));
+        
+    }
+    pos -= 0.06;
+    maxPos = vec2(.88,0.88);
+    contur = vec2(0.01,0.01);
+    if ((pos.x>0.0&&pos.y>0.0&&pos.x<maxPos.x&&pos.y<maxPos.y)&&((abs(maxPos.x-pos.x)<contur.x)||(abs(maxPos.y-pos.y)<contur.y)||(abs(pos.x)<contur.x)||(abs(pos.y)<contur.y))){
+            color =  vec3(0.,0.,0.);
+        
+    }
+    color = mix(color,(0.9+0.2*noise(pos))*wallColor*1.5/2.5,f);
+
+    pos+=0.06;
+    
+#ifdef CARS
+    if (pos.x<0.07||pos.x>0.93||pos.y<0.07||pos.y>0.93){
+        color+=cars(squarer,pos,dist,0.0);
+    }
 #endif
     
-    return n;
+    return color;
 }
 
-vec3 int1, int2, nor1;
-vec4 lint1, lint2;
 
-float intersect( in vec3 ro, in vec3 rd ) {
-	const float precis = 0.001;
-    float h = precis*2.0;
-    float t = 0.;
-    int1 = int2 = vec3( -500. );
-    lint1 = lint2 = vec4( -500. );
-    float mld = 100.;
+void mainImage( out vec4 fragColor, in vec2 fragCoord ) {
+    vec2 pos = (fragCoord.xy*2.0 - iResolution.xy) / iResolution.y;
+    float t = -iTime;
+    float tt = -iTime-0.5;
     
-	for( int i=0; i < MARCHSTEPS; i++ ) {
-        h = map( ro+rd*t );
-		if(dL < mld){
-			mld=dL;
-            lint1.xyz = ro+rd*t;
-			lint1.w = abs(dL);
-		}
-        if( h < precis ) {
-            int1.xyz = ro+rd*t;
+    
+    vec3 camPos = vec3(5.0+12.0*sin(t*0.05),5.0+ 7.0*cos(t*0.05), 1.9);
+    
+    vec3 camTarget = vec3(5.0+0.0,5.0+7.0*sin(t*0.05), 0.0);
+    if (fract(t/12.0)<0.25){
+    	camPos = vec3(5.*t,3.1*t,2.1);
+		camTarget = vec3(5.*tt,3.1*tt,1.7);
+    }
+    if (fract(t/12.0)>0.75){
+    	camPos = vec3(35.,3.1,1.);
+		camTarget = vec3(35.+sin(t/10.0),3.1+cos(t/10.0),0.7);
+    }
+    vec3 camDir = normalize(camTarget-camPos);
+    vec3 camUp  = normalize(vec3(0.0, 0.0, -1.0));
+    vec3 camSide = cross(camDir, camUp);
+    camUp  = cross(camDir, camSide);
+    vec3 rayDir = normalize(camSide*pos.x + camUp*pos.y + camDir*1.6);
+    float angle = 0.03*pow(abs(acos(rayDir.x)),4.0);
+    //angle = min(0.0,angle);
+    vec3 color = vec3(0.0);
+    vec2 square = floor(camPos.xy);
+    square.x += 0.5-0.5*sign(rayDir.x);
+    square.y += 0.5-0.5*sign(rayDir.y);
+    float mind = 100.0;
+    int k = 0;
+    vec3 pol;
+    vec2 maxPos;
+    vec2 crossG;
+    float tSky = -(camPos.z-3.9)/rayDir.z;
+    vec2 crossSky = floor(camPos.xy + rayDir.xy*tSky);
+    for (int i=1; i<I_MAX; i++){
+                
+        vec2 squarer = square-vec2(0.5,0.5)+0.5*sign(rayDir.xy);
+        if (crossSky == squarer&&crossSky!=floor(camPos.xy))
+        {
+        	color += vec3(vec2(0.5,0.15)*abs(angle)*exp(-rayDir.z*rayDir.z*30.0),0.2);
             break;
-        } 
-        t += max(h, precis*2.);
-    }
-    
-    if( int1.z < -400. || t > 300.) {
-        // check intersection with plane y = -0.1;
-        float d = -(ro.y + 0.1)/rd.y;
-		if( d > 0. ) {
-			int1.xyz = ro+rd*d;
-	    } else {
-        	return -1.;
-    	}
-    }
-    
-    ro = ro + rd*t;
-    nor1 = calcNormal(ro);
-    ro += 0.01*nor1;
-    rd = reflect( rd, nor1 );
-    t = 0.0;
-    h = precis*2.0;
-    mld = 100.;
-    
-    for( int i=0; i < MARCHSTEPSREFLECTION; i++ ) {
-        h = map( ro+rd*t );
-		if(dL < mld){
-			mld=dL;            
-            lint2.xyz = ro+rd*t;
-			lint2.w = abs(dL);
-		}
-        if( h < precis ) {
-   			int2.xyz = ro+rd*t;
-            return 1.;
-        }   
-        t += max(h, precis*2.);
-    }
 
-    return 0.;
-}
-
-//----------------------------------------------------------------------
-// shade
-
-vec3 shade( in vec3 ro, in vec3 pos, in vec3 nor ) {
-    vec3  col = vec3(0.5);
-    
-    if( abs(pos.x) > 15. || abs(pos.x) < 8. ) col = vec3( 0.02 );
-    if( pos.y < 0.01 ) {
-        if( abs( int1.x ) < 0.1 ) col = vec3( 0.9 );
-        if( abs( abs( int1.x )-7.4 ) < 0.1 ) col = vec3( 0.9 );
-    }    
-    
-    float sh = clamp( dot( nor, normalize( vec3( -0.3, 0.3, -0.5 ) ) ), 0., 1.);
-  	col *= (sh * backgroundColor);  
- 
-    if( abs( pos.x ) > 12.9 && pos.y > 9.) { // windows
-        float ha = hash(  133.1234*floor( pos.y / 3. ) + floor( (pos.z) / 3. ) );
-        if( ha > 0.95) {
-            col = ( (ha-0.95)*10.) * vec3( 1., 0.7, 0.4 );
         }
-    }
-    
-	col = mix(  backgroundColor, col, exp( min(max(0.1*pos.y,0.25)-0.065*distance(pos, ro),0.) ) );
-  
-    return col;
-}
-
-vec3 getLightColor( in vec3 pos ) {
-    vec3 lcol = vec3( 1., .7, .5 );
-    
-	vec3 pd = pos;
-    pd.x = abs( pd.x );
-    pd.z *= -sign( pos.x );
-    
-    float ch = hash( floor( (pd.z+18.*time)/40. ) );
-    vec3 pdc = vec3( pd.x, pd.y, mod( pd.z+18.*time, 40.) - 20. );
-
-    if( ch > 0.75 ) { // car
-        pdc.x += (ch-0.75)*4.;
-        if(  sdSphere( vec3( abs(pdc.x-5.)-1.05, pdc.y-0.55, pdc.z ), 0.25) < 2. ) {
-            lcol = vec3( 1., 0.05, 0.01 );
+        float t;
+        float random = rand(squarer);
+        float height = 0.0;
+        float quartalR = rand(floor(squarer/10.0));
+        if (floor(squarer/10.0) == vec2(0.0,0.0)) quartalR = 0.399;
+        if (quartalR<0.4) {
+            height = -0.15+0.4*random+smoothstep(12.0,7.0,length(fract(squarer/10.0)*10.0-vec2(5.0,5.0)))*0.8*random+0.9*smoothstep(10.0,0.0,length(fract(squarer/10.0)*10.0-vec2(5.0,5.0)));
+        	height*=quartalR/0.4;
         }
-    }
-    if( pd.y > 2. && abs(pd.x) > 10. && pd.y < 5. ) {
-        float fl = floor( pd.z/13. );
-        lcol = 0.4*lcol+0.5*vec3( hash( .1562+fl ), hash( .423134+fl ), 0. );
-    }
-    if(  abs(pd.x) > 10. && pd.y > 5. ) {
-        float fl = floor( pd.z/2. );
-        lcol = 0.5*lcol+0.5*vec3( hash( .1562+fl ),  hash( .923134+fl ), hash( .423134+fl ) );
-    }
-   
-    return lcol;
-}
+        float maxJ=2.0;
+        float roof = 1.0;
+        if (height<0.3){
+            height = 0.3*(0.7+1.8*fract(random*100.543264));maxJ = 2.0;
+            if (fract(height*1000.0)<0.04) height*=1.3;
+        }
+        if (height>0.5) {maxJ=3.0;}
+        if (height>0.85){maxJ = 4.0;}
+        if (fract(height*100.0)<0.15){height = pow(maxJ-1.0,0.3)*height; maxJ = 2.0; roof = 0.0;}
 
-float randomStart(vec2 co){return 0.8+0.2*hash(dot(co,vec2(123.42,117.853))*412.453);}
-
-//----------------------------------------------------------------------
-// main
-
-void mainImage( out vec4 fragColor, in vec2 fragCoord ) {    
-    vec2 q = fragCoord.xy / iResolution.xy;
-	vec2 p = -1.0 + 2.0*q;
-	p.x *= iResolution.x / iResolution.y;
         
-    if (q.y < .12 || q.y >= .88) {
-		fragColor=vec4(0.,0.,0.,1.);
-		return;
-    } else {
-    
-        // camera
-        float z = time;
-        float x = -10.9+1.*sin(time*0.2);
-        vec3 ro = vec3(x,  1.3+.3*cos(time*0.26), z-1.);
-        vec3 ta = vec3(-8.,1.3+.4*cos(time*0.26), z+4.+cos(time*0.04));
+        float maxheight = 1.5*pow((maxJ-1.0),0.3)*height+roof*0.07;
+        if (camPos.z+rayDir.z*(length(camPos.xy - square) +0.71 - sign(rayDir.z)*0.71)/length(rayDir.xy)<maxheight){
+			vec2 vert1r;
+        	vec2 vert2r;
+            float zz = 0.0;
+            float prevZZ = 0.0;
+            for(int nf=1;nf<8;nf++){
+                float j = float(nf);
+   	        	if(j>maxJ){break;}
+                prevZZ = zz;
+   	    	    zz = 1.5*pow(j,0.3)*height;
+                //prevZZ = zz-0.8;
 
-        vec3 ww = normalize( ta - ro );
-        vec3 uu = normalize( cross(ww,vec3(0.0,1.0,0.0) ) );
-        vec3 vv = normalize( cross(uu,ww));
-        vec3 rd = normalize( -p.x*uu + p.y*vv + 2.2*ww );
-
-        vec3 col = backgroundColor;
-
-        // raymarch
-        float ints = intersect(ro+randomStart(p)*rd ,rd );
-        if(  ints > -0.5 ) {
-
-            // calculate reflectance
-            float r = 0.09;     	        
-            if( int1.y > 0.129 ) r = 0.025 * hash(  133.1234*floor( int1.y / 3. ) + floor( int1.z / 3. ) );
-            if( abs(int1.x) < 8. ) {
-                if( int1.y < 0.01 ) { // road
-                    r = 0.007*fbm(int1.xz);
-                } else { // car
-                    r = 0.02;
+   		     	float dia = 1.0/pow(j,0.3);
+            	if(j==maxJ){
+                    if (roof == 0.0) {break;}
+      		      	zz = 1.5*pow((j-1.0),0.3)*height+0.03+0.04*fract(random*1535.347);
+     	           	dia = 1.0/pow((j-1.0),0.3)-0.2-0.2*fract(random*10000.0);
+       		    }
+            
+            	vec2 v1 = vec2(0.0);//vec2(random*10.0,random*1.0);
+            	vec2 v2 = vec2(0.0);//vec2(random*1000.0,random*100.0);
+                float randomF = fract(random*10.0);
+                if (randomF<0.25){ v1 = vec2(fract(random*1000.0),fract(random*100.0));}
+                if (randomF>0.25&&randomF<0.5){ v1 = vec2(fract(random*100.0),0.0);v2 = vec2(0.0,fract(random*1000.0));}
+                if (randomF>0.5&&randomF<0.75){ v2 = vec2(fract(random*1000.0),fract(random*100.0));}
+                if (randomF>0.75){ v1 = vec2(0.0,fract(random*1000.0)); v2 = vec2(fract(random*100.0),0.0);}
+            	if (rayDir.y<0.0){
+            	    float y = v1.y;
+            	    v1.y = v2.y;
+            	    v2.y = y;
+            	}
+            	if (rayDir.x<0.0){
+            	    float x = v1.x;
+            	    v1.x = v2.x;
+            	    v2.x = x;
+            	}
+            
+        		vec2 vert1 = square+sign(rayDir.xy)*(0.5-0.37*(dia*1.0-1.0*v1));
+        		vec2 vert2 = square+sign(rayDir.xy)*(0.5+0.37*(dia*1.0-1.0*v2));
+                if (j==1.0){ 
+                    vert1r = vec2(min(vert1.x, vert2.x),min(vert1.y,vert2.y));
+                    vert2r = vec2(max(vert1.x, vert2.x),max(vert1.y,vert2.y));
                 }
-            }
-            if( abs( int1.x ) < 0.1 ) r *= 4.;
-            if( abs( abs( int1.x )-7.4 ) < 0.1 ) r *= 4.;
+            
+        		vec3 pxy = polygonXY(zz,vert1,vert2,camPos,rayDir);
+            	if (pxy.x<mind){mind = pxy.x; pol = pxy; k=1;maxPos = vec2(abs(vert1.x-vert2.x),abs(vert1.y-vert2.y));}
+            
+        		vec3 pyz = polygonYZ(vert1.x,vec2(vert1.y,prevZZ),vec2(vert2.y,zz),camPos,rayDir);
+            	if (pyz.x<mind){mind = pyz.x; pol = pyz; k=2;maxPos = vec2(abs(vert1.y-vert2.y),zz-prevZZ);}
 
-            r *= 2.;
+        		vec3 pxz = polygonXZ(vert1.y,vec2(vert1.x,prevZZ),vec2(vert2.x,zz),camPos,rayDir);
+            	if (pxz.x<mind){mind = pxz.x; pol = pxz; k=3;maxPos = vec2(abs(vert1.x-vert2.x),zz-prevZZ);}
+               	
 
-            col = shade( ro, int1.xyz, nor1 );
+        	}
+            
+        	if ((mind<100.0)&&(k==1)){
+            	color += textureRoof(vec2(pol.y,pol.z),maxPos,squarer);
+                if (mind>3.0){color*=sqrt(3.0/mind);}
 
-            if( ints > 0.5 ) {
-                col += r * shade( int1.xyz, int2.xyz, calcNormalSimple(int2.xyz) );
-            }  
-            if( lint2.w > 0. ) {            
-                col += (r*LIGHTINTENSITY*exp(-lint2.w*7.0)) * getLightColor(lint2.xyz);
-            } 
+            	break;
+        	} 
+        	if ((mind<100.0)&&(k==2)){
+            	color += textureWall(vec2(pol.y,pol.z),maxPos,squarer,1.2075624928,height,mind,rayDir,vec3(1.0,0.0,0.0));
+            	if (mind>3.0){color*=sqrt(3.0/mind);}
+            	break;
+        	} 
+        
+        	if ((mind<100.0)&&(k==3)){
+            	color += textureWall(vec2(pol.y,pol.z),maxPos,squarer,0.8093856205,height,mind,rayDir,vec3(0.0,1.0,0.0));
+            	if (mind>3.0){color*=sqrt(3.0/mind);}
+
+            	break;
+        	}
+        	t = -camPos.z/rayDir.z;
+    		crossG = camPos.xy + rayDir.xy*t;
+        	if (floor(crossG) == squarer)
+        	{
+            	mind = length(vec3(crossG,0.0)-camPos);
+            	color += textureGround(squarer,fract(crossG),fract(vert1r),fract(vert2r),mind);
+            	if (mind>3.0){color*=sqrt(3.0/mind);}
+
+            	break;
+        	}
+        
         } 
+        
+            
+        if ((square.x+sign(rayDir.x)-camPos.x)/rayDir.x<(square.y+sign(rayDir.y)-camPos.y)/rayDir.y) {
+            square.x += sign(rayDir.x)*1.0;
+        } else {
+            square.y += sign(rayDir.y)*1.0;
+        }
+        
+        if(i==I_MAX-1&&rayDir.z>-0.1) {color += vec3(vec2(0.5,0.15)*abs(angle)*exp(-rayDir.z*rayDir.z*30.0),0.2);}
 
-        // Rain (by Dave Hoskins)
-        vec2 st = 256. * ( p* vec2(.5, .01)+vec2(time*.13-q.y*.6, time*.13) );
-        float f = noise( st ) * noise( st*0.773) * 1.55;
-        f = 0.25+ clamp(pow(abs(f), 13.0) * 13.0, 0.0, q.y*.14);
-
-        if( lint1.w > 0. ) {
-            col += (f*LIGHTINTENSITY*exp(-lint1.w*7.0)) * getLightColor(lint1.xyz);
-        }  
-
-        col += 0.25*f*(0.2+backgroundColor);
-
-        // post processing
-        col = pow( clamp(col,0.0,1.0), vec3(0.4545) );
-        col *= 1.2*vec3(1.,0.99,0.95);   
-        col = clamp(1.06*col-0.03, 0., 1.);  
-        q.y = (q.y-.12)*(1./0.76);
-        col *= 0.5 + 0.5*pow( 16.0*q.x*q.y*(1.0-q.x)*(1.0-q.y), 0.1 ); 
-
-        fragColor = vec4( col, 1.0 );
     }
+    fragColor = vec4( color, 1.0);;
 }

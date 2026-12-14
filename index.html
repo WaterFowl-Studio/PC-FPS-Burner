@@ -34,6 +34,18 @@
       white-space: nowrap;
     }
 
+    #fps {
+      position: fixed;
+      z-index: 2;
+      top: 12px;
+      right: 12px;
+      padding: 4px 6px;
+      color: white;
+      background: #171717b8;
+      font: 11px/1.2 monospace;
+      pointer-events: none;
+    }
+
     #shader-picker {
       position: fixed;
       z-index: 3;
@@ -67,6 +79,7 @@
 </head>
 <body>
   <div id="clock">--:--:--</div>
+  <div id="fps">-- FPS</div>
   <select id="shader-picker" aria-label="Select shader"></select>
   <canvas id="canvas"></canvas>
   <div id="status"></div>
@@ -82,6 +95,7 @@
     const picker = document.getElementById("shader-picker");
     const status = document.getElementById("status");
     const clock = document.getElementById("clock");
+    const fpsElement = document.getElementById("fps");
     const gl = canvas.getContext("webgl2", { antialias: true });
 
     function updateClock() {
@@ -129,6 +143,9 @@ void main() {
     let frame = 0;
     let loadSequence = 0;
 
+    let fpsFrameCount = 0;
+    let fpsLastUpdate = performance.now();
+
     let mouseX = 0;
     let mouseY = 0;
     let clickX = 0;
@@ -155,6 +172,8 @@ void main() {
     }
 
     function makeFragmentSource(source) {
+
+1000
       let body = source.replace(/^\uFEFF/, "");
       body = body.replace(/^\s*#version\s+300\s+es\s*/m, "");
 
@@ -289,7 +308,9 @@ void main() {
 
       updateMouse(event);
 
-      // Keep both click coordinates positive, including at the canvas edges.
+      // Keep both click coordinates positive, including at the canvas edg
+1000
+es.
       clickX = Math.max(1, mouseX);
       clickY = Math.max(1, mouseY);
       mouseDown = true;
@@ -379,6 +400,17 @@ void main() {
         }
 
         gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+        fpsFrameCount++;
+        const elapsed = now - fpsLastUpdate;
+
+        if (elapsed >= 500) {
+          fpsElement.textContent =
+            Math.round((fpsFrameCount * 1000) / elapsed) + " FPS";
+          fpsFrameCount = 0;
+          fpsLastUpdate = now;
+        }
+
         frame++;
       }
 
@@ -427,7 +459,9 @@ void main() {
 
       const files = await response.json();
       if (!Array.isArray(files)) {
-        throw new Error("The GitHub API did not return a shader file list.");
+        throw new Error("The GitHub API di
+472
+d not return a shader file list.");
       }
 
       const shaders = files

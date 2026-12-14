@@ -155,9 +155,7 @@ void main() {
 }`;
       }
 
-      if (/\bvoid\s+main\s*\(/.test(bo
-1000
-dy)) {
+      if (/\bvoid\s+main\s*\(/.test(body)) {
         return header + body;
       }
 
@@ -291,9 +289,7 @@ dy)) {
         if (delta) gl.uniform1f(delta, 1 / 60);
 
         const frameLocation = gl.getUniformLocation(program, "iFrame");
-    
-392
-    if (frameLocation) gl.uniform1i(frameLocation, frame);
+        if (frameLocation) gl.uniform1i(frameLocation, frame);
 
         const mouse = gl.getUniformLocation(program, "iMouse");
         if (mouse) gl.uniform4f(mouse, 0, 0, 0, 0);

@@ -4,12 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PC FPS Burner — Shader Viewer</title>
-
   <style>
     html, body {
-      margin: 0;
       width: 100%;
       height: 100%;
+      margin: 0;
       overflow: hidden;
       background: #111;
     }
@@ -26,7 +25,7 @@
       top: 16px;
       left: 50%;
       transform: translateX(-50%);
-      color: white;
+      color: #fff;
       font: 700 clamp(32px, 7vw, 72px)/1.1 system-ui, sans-serif;
       text-shadow: 0 2px 12px #000;
       pointer-events: none;
@@ -67,7 +66,6 @@
     }
   </style>
 </head>
-
 <body>
   <div id="clock">--:--:--</div>
   <select id="shader-picker" aria-label="Select shader"></select>
@@ -82,10 +80,10 @@
     const BRANCH = "main";
     const SHADER_DIRECTORY = "Shaders";
 
-    const canvas = document.querySelector("#canvas");
-    const picker = document.querySelector("#shader-picker");
-    const status = document.querySelector("#status");
-    const clock = document.querySelector("#clock");
+    const canvas = document.getElementById("canvas");
+    const picker = document.getElementById("shader-picker");
+    const status = document.getElementById("status");
+    const clock = document.getElementById("clock");
 
     function updateClock() {
       clock.textContent = new Intl.DateTimeFormat("en-GB", {
@@ -118,16 +116,24 @@
       }
     `;
 
-    const defaultFragmentBody = `
-      void mainImage(out vec4 color, in vec2 fragCoord) {
-        vec2 uv = fragCoord / iResolution.xy;
-        color = vec4(uv.x, uv.y, 0.25 + 0.25 * sin(iTime), 1.0);
-      }
-    `;
+    const vertexBuffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
+    gl.bufferData(
+      gl.ARRAY_BUFFER,
+      new Float32Array([
+        -1, -1,
+         1, -1,
+        -1,  1,
+        -1,  1,
+         1, -1,
+         1,  1
+      ]),
+      gl.STATIC_DRAW
+    );
 
     let program = null;
-    let vertexBuffer = null;
     let startTime = performance.now();
+    let previousFrameTime = startTime;
     let frameCount = 0;
     let mouseX = 0;
     let mouseY = 0;
@@ -135,9 +141,9 @@
 
     canvas.addEventListener("pointermove", event => {
       const rect = canvas.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      mouseX = (event.clientX - rect.left) * dpr;
-      mouseY = (rect.bottom - event.clientY) * dpr;
+      const ratio = Math.min(window.devicePixelRatio || 1, 2);
+      mouseX = (event.clientX - rect.left) * ratio;
+      mouseY = (rect.bottom - event.clientY) * ratio;
     });
 
     canvas.addEventListener("pointerdown", () => {
@@ -150,35 +156,28 @@
 
     function compileShader(type, source) {
       const shader = gl.createShader(type);
-      gl.shaderSource
+      gl.shaderSource(shader, source);
+      gl.compileShader(sh
 1000
-(shader, source);
-      gl.compileShader(shader);
+ader);
 
       if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-        const log = gl.getShaderInfoLog(shader) || "Unknown shader compilation error";
+        const message = gl.getShaderInfoLog(shader) || "Shader compilation failed.";
         gl.deleteShader(shader);
-        throw new Error(log);
+        throw new Error(message);
       }
 
       return shader;
     }
 
-    function makeFragmentSource(shaderText) {
+    function createFragmentSource(shaderText) {
       let body = shaderText.replace(/^\uFEFF/, "");
-
-      // Shadertoy files may start with #version 300 es.
       body = body.replace(/^\s*#version\s+300\s+es\s*/m, "");
 
-      // Remove uniforms supplied by this viewer to avoid duplicate declarations.
+      // Viewer provides these uniforms, so remove matching declarations
+      // from shader files to prevent duplicate-uniform errors.
       body = body.replace(
         /^\s*uniform\s+(?:vec3\s+iResolution|float\s+iTime|float\s+iTimeDelta|int\s+iFrame|vec4\s+iMouse|vec4\s+iDate|vec4\s+iKey)\s*;\s*$/gm,
-        ""
-      );
-
-      // Remove commonly copied Shadertoy precision guards.
-      body = body.replace(
-        /^\s*#ifdef\s+GL_ES\s*\n\s*precision\s+\w+\s+float\s*;\s*\n\s*#endif\s*/gm,
         ""
       );
 
@@ -197,7 +196,6 @@
         out vec4 outputColor;
       `;
 
-      // Support either Shadertoy-style mainImage or a complete GLSL main().
       if (/\bvoid\s+mainImage\s*\(/.test(body)) {
         return `${header}
           ${body}
@@ -215,40 +213,42 @@
       }
 
       throw new Error(
-        "This file has neither mainImage(...) nor main(). " +
-        "It may be a helper file rather than a standalone shader."
+        "This GLSL file has no mainImage(...) or main() entry point."
       );
     }
 
-    function compileProgram(fragmentText) {
-      const vs = compileShader(gl.VERTEX_SHADER, vertexSource);
-      let fs;
+    function compileProgram(shaderText) {
+      const vertexShader = compileShader(gl.VERTEX_SHADER, vertexSource);
+      let fragmentShader;
 
       try {
-        fs = compileShader(
+        fragmentShader = compileShader(
           gl.FRAGMENT_SHADER,
-          makeFragmentSource(fragmentText)
+          createFragmentSource(shaderText)
         );
       } catch (error) {
-        gl.deleteShader(vs);
+        gl.deleteShader(vertexShader);
         throw error;
       }
 
       const nextProgram = gl.createProgram();
-      gl.attachShader(nextProgram, vs);
-      gl.attachShader(nextProgram, fs);
+      gl.attachShader(nextProgram, vertexShader);
+      gl.attachShader(nextProgram, fragmentShader);
       gl.linkProgram(nextProgram);
 
-      gl.deleteShader(vs);
-      gl.deleteShader(fs);
+      gl.deleteShader(vertexShader);
+      gl.deleteShader(fragmentShader);
 
       if (!gl.getProgramParameter(nextProgram, gl.LINK_STATUS)) {
-        const log = gl.getProgramInfoLog(nextProgram) || "Unknown program link error";
+        const message = gl.getProgramInfoLog(nextProgram) || "Program linking failed.";
         gl.deleteProgram(nextProgram);
-        throw new Error(log);
+        throw new Error(message);
       }
 
-      if (program) gl.deleteProgram(program);
+      if (program) {
+        gl.deleteProgram(program);
+      }
+
       program = nextProgram;
       gl.useProgram(program);
 
@@ -260,13 +260,14 @@
       }
 
       startTime = performance.now();
+      previousFrameTime = startTime;
       frameCount = 0;
     }
 
-    function resize() {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const width = Math.max(1, Math.floor(canvas.clientWidth * dpr));
-      const height = Math.max(1, Math.floor(canvas.clientHeight * dpr));
+    function resizeCanvas() {
+      const ratio = Math.min(window.devicePixelRatio || 1, 2);
+      const width = Math.max(1, Math.floor(canvas.clientWidth * ratio));
+      const height = Math.max(1, Math.floor(canvas.clientHeight * ratio));
 
       if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width;
@@ -276,65 +277,66 @@
       gl.viewport(0, 0, canvas.width, canvas.height);
     }
 
-    function setUniform(name, setter) {
+    function setUniform(name, callback) {
       const location = gl.getUniformLocation(program, name);
-      if (location !== null) setter(location);
+      if (location !== null) {
+        callback(location);
+      }
     }
 
-    let previousTime = performance.now();
-
     function render(now) {
-      resize();
+      resizeCanvas();
 
       if (program) {
         gl.useProgram(program);
 
-        const elapsed = (now - startTime) / 1000;
-        const delta = Math.min((now - previousTime) / 1000, 0.1);
-        previousTime = now;
+        const delta = Math.min((now - previousFrameTime) / 1000, 0.1);
+        previousFrameTime = now;
 
-        setUniform("iResolution", loc =>
-          gl.uniform3f(loc, canvas.width, canvas.height, 1)
-        );
+        setUniform("iResolution", location => {
+          gl.uniform3f(location, canvas.width, canvas.height, 1);
+        });
 
-    
-ee2
-    setUniform("iTime", loc =>
-          gl.uniform1f(loc, elapsed)
-        );
+        setUniform("iTime", location => {
+          gl.uniform1f(location, (now - startTime) / 1000);
+        });
 
-        setUniform("iTimeDelta", loc =>
-          gl.uniform1f(loc, delta)
-        );
+        setUniform("iTimeDelta", location => {
+          gl.uniform1f(location, delta);
+        });
 
-        setUniform("iFrame", loc =>
-          gl.uniform1i(loc, frameCount)
-        );
+        setUniform("iFrame", location =>
+c96
+ {
+          gl.uniform1i(location, frameCount);
+        });
 
-        setUniform("iMouse", loc =>
+        setUniform("iMouse", location => {
           gl.uniform4f(
-            loc,
+            location,
             mouseX,
             mouseY,
             mouseDown ? mouseX : -Math.abs(mouseX),
             mouseDown ? mouseY : -Math.abs(mouseY)
-          )
-        );
+          );
+        });
 
         const date = new Date();
-        setUniform("iDate", loc =>
+        setUniform("iDate", location => {
           gl.uniform4f(
-            loc,
+            location,
             date.getFullYear(),
             date.getMonth() + 1,
             date.getDate(),
-            date.getHours() * 3600 + date.getMinutes() * 60 + date.getSeconds()
-          )
-        );
+            date.getHours() * 3600 +
+              date.getMinutes() * 60 +
+              date.getSeconds()
+          );
+        });
 
-        setUniform("iKey", loc =>
-          gl.uniform4f(loc, 0, 0, 0, 0)
-        );
+        setUniform("iKey", location => {
+          gl.uniform4f(location, 0, 0, 0, 0);
+        });
 
         gl.drawArrays(gl.TRIANGLES, 0, 6);
         frameCount++;
@@ -344,45 +346,52 @@ ee2
     }
 
     async function loadShader(filename) {
-      status.textContent = `Loading ${filename}…`;
+      status.textContent = "Loading " + filename + "…";
 
       const url =
-        `https://raw.githubusercontent.com/${OWNER}/${REPO}/` +
-        `${BRANCH}/${SHADER_DIRECTORY}/${encodeURIComponent(filename)}`;
+        "https://raw.githubusercontent.com/" +
+        OWNER + "/" + REPO + "/" + BRANCH + "/" +
+        SHADER_DIRECTORY + "/" + encodeURIComponent(filename);
 
       const response = await fetch(url);
 
       if (!response.ok) {
-        throw new Error(`Could not load ${filename} (HTTP ${response.status}).\n${url}`);
+        throw new Error(
+          "Could not load " + filename + " (HTTP " + response.status + ")."
+        );
       }
 
-      const text = await response.text();
-      compileProgram(text);
+      const shaderText = await response.text();
+      compileProgram(shaderText);
       status.textContent = "";
     }
 
     async function loadShaderList() {
       const apiURL =
-        `https://api.github.com/repos/${OWNER}/${REPO}/contents/` +
-        `${SHADER_DIRECTORY}?ref=${BRANCH}`;
+        "https://api.github.com/repos/" + OWNER + "/" + REPO +
+        "/contents/" + SHADER_DIRECTORY + "?ref=" + BRANCH;
 
-      status.textContent = "Loading your shader list…";
+      status.textContent = "Loading shader list…";
 
       const response = await fetch(apiURL);
 
       if (!response.ok) {
         throw new Error(
-          `Could not list the Shaders folder (HTTP ${response.status}).\n${apiURL}`
+          "Could not load the Shaders folder list (HTTP " +
+          response.status + "). Check that the repository branch is main."
         );
       }
 
-      const entries = await response.json();
-      const shaders = entries
-        .filter(entry => entry.type === "file" && entry.name.toLowerCase().endsWith(".glsl"))
+      const files = await response.json();
+      const shaders = files
+        .filter(file =>
+          file.type === "file" &&
+          file.name.toLowerCase().endsWith(".glsl")
+        )
         .sort((a, b) => a.name.localeCompare(b.name));
 
       if (shaders.length === 0) {
-        throw new Error("No .glsl files were found in the Shaders folder.");
+        throw new Error("No .glsl files found in the Shaders folder.");
       }
 
       picker.replaceChildren();
@@ -394,12 +403,9 @@ ee2
         picker.appendChild(option);
       }
 
-      // Select FunTimes2 if present; otherwise load the first GLSL file.
-      const preferred = shaders.find(shader => shader.name === "FunTimes2.glsl");
-      const initial = preferred || shaders[0];
-
-      picker.value = initial.name;
-      await loadShader(initial.name);
+      const preferred = shaders.find(file => file.name === "FunTimes2.glsl");
+      picker.value = preferred ? preferred.name : shaders[0].name;
+      await loadShader(picker.value);
     }
 
     picker.addEventListener("change", async () => {
@@ -411,30 +417,7 @@ ee2
       }
     });
 
-    // Full-screen two-triangle quad.
-    vertexBuffer = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
-    gl.bufferData(
-      gl.ARRAY_BUFFER,
-      new Float32Array([
-        -1, -1,
-         1, -1,
-        -1,  1,
-        -1,  1,
-         1, -1,
-         1,  1
-      ]),
-      gl.STATIC_DRAW
-    );
-
-    window.addEventListener("resize", resize);
-
-    // Show a visible fallback while GitHub loads or if the request fails.
-    try {
-      compileProgram(defaultFragmentBody);
-    } catch (error) {
-      console.error(error);
-    }
+    window.addEventListener("resize", resizeCanvas);
 
     loadShaderList().catch(error => {
       console.error(error);

@@ -3,15 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Shaders Background</title>
+  <title>PC FPS Burner — Shader Viewer</title>
 
   <style>
     html, body {
+      margin: 0;
       width: 100%;
       height: 100%;
-      margin: 0;
       overflow: hidden;
-      background: #17160f;
+      background: #111;
     }
 
     canvas {
@@ -22,29 +22,70 @@
 
     #clock {
       position: fixed;
-      z-index: 1;
-      top: 20px;
+      z-index: 2;
+      top: 16px;
       left: 50%;
       transform: translateX(-50%);
-      color: #fff4c8;
-      font: 700 clamp(38px, 8vw, 68px)/1.1 system-ui, sans-serif;
+      color: white;
+      font: 700 clamp(32px, 7vw, 72px)/1.1 system-ui, sans-serif;
       text-shadow: 0 2px 12px #000;
-      white-space: nowrap;
       pointer-events: none;
+      white-space: nowrap;
+    }
+
+    #shader-picker {
+      position: fixed;
+      z-index: 3;
+      top: 12px;
+      left: 12px;
+      max-width: calc(100vw - 24px);
+      padding: 8px;
+      color: white;
+      background: #181818;
+      border: 1px solid #777;
+      border-radius: 4px;
+    }
+
+    #status {
+      position: fixed;
+      z-index: 3;
+      left: 12px;
+      bottom: 12px;
+      max-width: calc(100vw - 24px);
+      max-height: 35vh;
+      overflow: auto;
+      padding: 10px;
+      color: #ffd0d0;
+      background: #171717e8;
+      border-radius: 4px;
+      font: 13px/1.5 monospace;
+      white-space: pre-wrap;
+    }
+
+    #status:empty {
+      display: none;
     }
   </style>
 </head>
 
 <body>
   <div id="clock">--:--:--</div>
-  <canvas id="scene"></canvas>
+  <select id="shader-picker" aria-label="Select shader"></select>
+  <canvas id="canvas"></canvas>
+  <div id="status"></div>
 
   <script>
     "use strict";
 
-    const clock = document.getElementById("clock");
-    const canvas = document.getElementById("scene");
-    const ctx = canvas.getContext("2d");
+    const OWNER = "WaterFowl-Studio";
+    const REPO = "PC-FPS-Burner";
+    const BRANCH = "main";
+    const SHADER_DIRECTORY = "Shaders";
+
+    const canvas = document.querySelector("#canvas");
+    const picker = document.querySelector("#shader-picker");
+    const status = document.querySelector("#status");
+    const clock = document.querySelector("#clock");
 
     function updateClock() {
       clock.textContent = new Intl.DateTimeFormat("en-GB", {
@@ -56,114 +97,351 @@
       }).format(new Date());
     }
 
-    function draw() {
-      const width = window.innerWidth;
-      const height = window.innerHeight;
-      const center = width * 0.5;
-      const horizon = height * 0.43;
+    updateClock();
+    setInterval(updateClock, 1000);
 
-      ctx.clearRect(0, 0, width, height);
+    const gl = canvas.getContext("webgl2", {
+      alpha: false,
+      antialias: true
+    });
 
-      // Ceiling
-      ctx.fillStyle = "#696247";
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(width, 0);
-      ctx.lineTo(width * 0.69, horizon);
-      ctx.lineTo(width * 0.31, horizon);
-      ctx.closePath();
-      ctx.fill();
+    if (!gl) {
+      status.textContent = "WebGL2 is unavailable. Try a browser with WebGL2 enabled.";
+      throw new Error("WebGL2 unavailable");
+    }
 
-      // Floor
-      ctx.fillStyle = "#75623b";
-      ctx.beginPath();
-      ctx.moveTo(0, height);
-      ctx.lineTo(width, height);
-      ctx.lineTo(width * 0.69, horizon);
-      ctx.lineTo(width * 0.31, horizon);
-      ctx.closePath();
-      ctx.fill();
+    const vertexSource = `#version 300 es
+      in vec2 position;
 
-      // Side walls
-      ctx.fillStyle = "#c0b47c";
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(width * 0.31, horizon);
-      ctx.lineTo(width * 0.31, height * 0.81);
-      ctx.lineTo(0, height);
-      ctx.closePath();
-      ctx.fill();
+      void main() {
+        gl_Position = vec4(position, 0.0, 1.0);
+      }
+    `;
 
-      ctx.fillStyle = "#a99c68";
-      ctx.beginPath();
-      ctx.moveTo(width, 0);
-      ctx.lineTo(width * 0.69, horizon);
-      ctx.lineTo(width * 0.69, height * 0.81);
-      ctx.lineTo(width, height);
-      ctx.closePath();
-      ctx.fill();
+    const defaultFragmentBody = `
+      void mainImage(out vec4 color, in vec2 fragCoord) {
+        vec2 uv = fragCoord / iResolution.xy;
+        color = vec4(uv.x, uv.y, 0.25 + 0.25 * sin(iTime), 1.0);
+      }
+    `;
 
-      // Distant corridor opening
-      ctx.fillStyle = "#514a32";
-      ctx.fillRect(width * 0.31, horizon, width * 0.38, height * 0.38);
+    let program = null;
+    let vertexBuffer = null;
+    let startTime = performance.now();
+    let frameCount = 0;
+    let mouseX = 0;
+    let mouseY = 0;
+    let mouseDown = false;
 
-      ctx.fillStyle = "#b8aa70";
-      ctx.fillRect(width * 0.35, horizon + height * 0.015, width * 0.30, height * 0.34);
+    canvas.addEventListener("pointermove", event => {
+      const rect = canvas.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      mouseX = (event.clientX - rect.left) * dpr;
+      mouseY = (rect.bottom - event.clientY) * dpr;
+    });
 
-      // Floor perspective seams
-      ctx.strokeStyle = "rgba(45, 37, 20, 0.22)";
-      ctx.lineWidth = 2;
+    canvas.addEventListener("pointerdown", () => {
+      mouseDown = true;
+    });
 
-      for (let i = -3; i <= 3; i++) {
-        ctx.beginPath();
-        ctx.moveTo(center + i * 12, horizon + height * 0.04);
-        ctx.lineTo(center + i * width * 0.22, height);
-        ctx.stroke();
+    window.addEventListener("pointerup", () => {
+      mouseDown = false;
+    });
+
+    function compileShader(type, source) {
+      const shader = gl.createShader(type);
+      gl.shaderSource
+1000
+(shader, source);
+      gl.compileShader(shader);
+
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+        const log = gl.getShaderInfoLog(shader) || "Unknown shader compilation error";
+        gl.deleteShader(shader);
+        throw new Error(log);
       }
 
-      // Warm light glow
-      const glow = ctx.createRadialGradient(
-        center, height * 0.08, 2,
-        center, height * 0.08, width * 0.42
+      return shader;
+    }
+
+    function makeFragmentSource(shaderText) {
+      let body = shaderText.replace(/^\uFEFF/, "");
+
+      // Shadertoy files may start with #version 300 es.
+      body = body.replace(/^\s*#version\s+300\s+es\s*/m, "");
+
+      // Remove uniforms supplied by this viewer to avoid duplicate declarations.
+      body = body.replace(
+        /^\s*uniform\s+(?:vec3\s+iResolution|float\s+iTime|float\s+iTimeDelta|int\s+iFrame|vec4\s+iMouse|vec4\s+iDate|vec4\s+iKey)\s*;\s*$/gm,
+        ""
       );
-      glow.addColorStop(0, "rgba(255, 247, 195, 0.42)");
-      glow.addColorStop(1, "rgba(255, 247, 195, 0)");
 
-      ctx.fillStyle = glow;
-      ctx.fillRect(0, 0, width, height * 0.7);
-
-      // Fluorescent light
-      ctx.fillStyle = "#fff8d9";
-      ctx.fillRect(width * 0.43, height * 0.12, width * 0.14, Math.max(8, height * 0.018));
-
-      // Vignette
-      const vignette = ctx.createRadialGradient(
-        center, height * 0.48, Math.min(width, height) * 0.18,
-        center, height * 0.48, Math.max(width, height) * 0.72
+      // Remove commonly copied Shadertoy precision guards.
+      body = body.replace(
+        /^\s*#ifdef\s+GL_ES\s*\n\s*precision\s+\w+\s+float\s*;\s*\n\s*#endif\s*/gm,
+        ""
       );
-      vignette.addColorStop(0, "rgba(0, 0, 0, 0)");
-      vignette.addColorStop(1, "rgba(0, 0, 0, 0.38)");
 
-      ctx.fillStyle = vignette;
-      ctx.fillRect(0, 0, width, height);
+      const header = `#version 300 es
+        precision highp float;
+        precision highp int;
+
+        uniform vec3 iResolution;
+        uniform float iTime;
+        uniform float iTimeDelta;
+        uniform int iFrame;
+        uniform vec4 iMouse;
+        uniform vec4 iDate;
+        uniform vec4 iKey;
+
+        out vec4 outputColor;
+      `;
+
+      // Support either Shadertoy-style mainImage or a complete GLSL main().
+      if (/\bvoid\s+mainImage\s*\(/.test(body)) {
+        return `${header}
+          ${body}
+
+          void main() {
+            mainImage(outputColor, gl_FragCoord.xy);
+          }
+        `;
+      }
+
+      if (/\bvoid\s+main\s*\(/.test(body)) {
+        return `${header}
+          ${body}
+        `;
+      }
+
+      throw new Error(
+        "This file has neither mainImage(...) nor main(). " +
+        "It may be a helper file rather than a standalone shader."
+      );
+    }
+
+    function compileProgram(fragmentText) {
+      const vs = compileShader(gl.VERTEX_SHADER, vertexSource);
+      let fs;
+
+      try {
+        fs = compileShader(
+          gl.FRAGMENT_SHADER,
+          makeFragmentSource(fragmentText)
+        );
+      } catch (error) {
+        gl.deleteShader(vs);
+        throw error;
+      }
+
+      const nextProgram = gl.createProgram();
+      gl.attachShader(nextProgram, vs);
+      gl.attachShader(nextProgram, fs);
+      gl.linkProgram(nextProgram);
+
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+
+      if (!gl.getProgramParameter(nextProgram, gl.LINK_STATUS)) {
+        const log = gl.getProgramInfoLog(nextProgram) || "Unknown program link error";
+        gl.deleteProgram(nextProgram);
+        throw new Error(log);
+      }
+
+      if (program) gl.deleteProgram(program);
+      program = nextProgram;
+      gl.useProgram(program);
+
+      const position = gl.getAttribLocation(program, "position");
+      if (position >= 0) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
+        gl.enableVertexAttribArray(position);
+        gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
+      }
+
+      startTime = performance.now();
+      frameCount = 0;
     }
 
     function resize() {
-      const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const width = Math.max(1, Math.floor(canvas.clientWidth * dpr));
+      const height = Math.max(1, Math.floor(canvas.clientHeight * dpr));
 
-      canvas.width = Math.floor(window.innerWidth * pixelRatio);
-      canvas.height = Math.floor(window.innerHeight * pixelRatio);
-      canvas.style.width = window.innerWidth + "px";
-      canvas.style.height = window.innerHeight + "px";
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      }
 
-      ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
-      draw();
+      gl.viewport(0, 0, canvas.width, canvas.height);
     }
 
-    updateClock();
-    setInterval(updateClock, 1000);
+    function setUniform(name, setter) {
+      const location = gl.getUniformLocation(program, name);
+      if (location !== null) setter(location);
+    }
+
+    let previousTime = performance.now();
+
+    function render(now) {
+      resize();
+
+      if (program) {
+        gl.useProgram(program);
+
+        const elapsed = (now - startTime) / 1000;
+        const delta = Math.min((now - previousTime) / 1000, 0.1);
+        previousTime = now;
+
+        setUniform("iResolution", loc =>
+          gl.uniform3f(loc, canvas.width, canvas.height, 1)
+        );
+
+    
+ee2
+    setUniform("iTime", loc =>
+          gl.uniform1f(loc, elapsed)
+        );
+
+        setUniform("iTimeDelta", loc =>
+          gl.uniform1f(loc, delta)
+        );
+
+        setUniform("iFrame", loc =>
+          gl.uniform1i(loc, frameCount)
+        );
+
+        setUniform("iMouse", loc =>
+          gl.uniform4f(
+            loc,
+            mouseX,
+            mouseY,
+            mouseDown ? mouseX : -Math.abs(mouseX),
+            mouseDown ? mouseY : -Math.abs(mouseY)
+          )
+        );
+
+        const date = new Date();
+        setUniform("iDate", loc =>
+          gl.uniform4f(
+            loc,
+            date.getFullYear(),
+            date.getMonth() + 1,
+            date.getDate(),
+            date.getHours() * 3600 + date.getMinutes() * 60 + date.getSeconds()
+          )
+        );
+
+        setUniform("iKey", loc =>
+          gl.uniform4f(loc, 0, 0, 0, 0)
+        );
+
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+        frameCount++;
+      }
+
+      requestAnimationFrame(render);
+    }
+
+    async function loadShader(filename) {
+      status.textContent = `Loading ${filename}…`;
+
+      const url =
+        `https://raw.githubusercontent.com/${OWNER}/${REPO}/` +
+        `${BRANCH}/${SHADER_DIRECTORY}/${encodeURIComponent(filename)}`;
+
+      const response = await fetch(url);
+
+      if (!response.ok) {
+        throw new Error(`Could not load ${filename} (HTTP ${response.status}).\n${url}`);
+      }
+
+      const text = await response.text();
+      compileProgram(text);
+      status.textContent = "";
+    }
+
+    async function loadShaderList() {
+      const apiURL =
+        `https://api.github.com/repos/${OWNER}/${REPO}/contents/` +
+        `${SHADER_DIRECTORY}?ref=${BRANCH}`;
+
+      status.textContent = "Loading your shader list…";
+
+      const response = await fetch(apiURL);
+
+      if (!response.ok) {
+        throw new Error(
+          `Could not list the Shaders folder (HTTP ${response.status}).\n${apiURL}`
+        );
+      }
+
+      const entries = await response.json();
+      const shaders = entries
+        .filter(entry => entry.type === "file" && entry.name.toLowerCase().endsWith(".glsl"))
+        .sort((a, b) => a.name.localeCompare(b.name));
+
+      if (shaders.length === 0) {
+        throw new Error("No .glsl files were found in the Shaders folder.");
+      }
+
+      picker.replaceChildren();
+
+      for (const shader of shaders) {
+        const option = document.createElement("option");
+        option.value = shader.name;
+        option.textContent = shader.name;
+        picker.appendChild(option);
+      }
+
+      // Select FunTimes2 if present; otherwise load the first GLSL file.
+      const preferred = shaders.find(shader => shader.name === "FunTimes2.glsl");
+      const initial = preferred || shaders[0];
+
+      picker.value = initial.name;
+      await loadShader(initial.name);
+    }
+
+    picker.addEventListener("change", async () => {
+      try {
+        await loadShader(picker.value);
+      } catch (error) {
+        console.error(error);
+        status.textContent = error.message;
+      }
+    });
+
+    // Full-screen two-triangle quad.
+    vertexBuffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
+    gl.bufferData(
+      gl.ARRAY_BUFFER,
+      new Float32Array([
+        -1, -1,
+         1, -1,
+        -1,  1,
+        -1,  1,
+         1, -1,
+         1,  1
+      ]),
+      gl.STATIC_DRAW
+    );
+
     window.addEventListener("resize", resize);
-    resize();
+
+    // Show a visible fallback while GitHub loads or if the request fails.
+    try {
+      compileProgram(defaultFragmentBody);
+    } catch (error) {
+      console.error(error);
+    }
+
+    loadShaderList().catch(error => {
+      console.error(error);
+      status.textContent = error.message;
+    });
+
+    requestAnimationFrame(render);
   </script>
 </body>
 </html>

@@ -11,7 +11,7 @@ float sdBox(vec3 p, vec3 b)
     return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
 }
 
-// A smooth, looping route through the connected corridor maze.
+// Smooth, looping route through the connected corridor maze.
 vec2 routeNode(int i)
 {
     i = (i % 12 + 12) % 12;
@@ -51,7 +51,7 @@ vec2 path(float s)
     );
 }
 
-// One long box per side of the loop, plus two central passages.
+// One box per side of the loop, plus two central passages.
 float sceneDistance(vec3 p)
 {
     float d = sdBox(p - vec3( 0.0, 1.6, -12.0), vec3(13.7, 1.6, 1.65));
@@ -150,17 +150,23 @@ vec3 shadeSurface(vec3 p, vec3 n, float rayDistance)
 {
     vec3 color;
 
+    // Horizontal texture scale: 32 reference units / 24 maze units.
+    vec2 groundUV = p.xz * (32.0 / 24.0);
+
     if (n.y < -0.68)
     {
-        color = carpet(p.xz);
+        color = carpet(groundUV);
     }
     else if (n.y > 0.68)
     {
-        color = ceiling(p.xz) + 0.005 * p.z;
+        color = ceiling(groundUV) + 0.005 * p.z;
     }
     else
     {
+        // Wall scale matches the reference wall dimensions:
+        // approximately 32 units wide by 20 units high.
         vec2 wallUV = abs(n.x) > abs(n.z) ? p.zy : p.xy;
+        wallUV *= vec2(32.0 / 24.0, 20.0 / 3.2);
         color = wallpaper(wallUV);
     }
 

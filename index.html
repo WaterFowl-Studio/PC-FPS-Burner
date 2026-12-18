@@ -46,15 +46,19 @@
       pointer-events: none;
     }
 
-    #shader-picker {
+    #shader-picker,
+    #render-scale {
       position: fixed;
       z-index: 3;
       top: 12px;
       left: 12px;
-      max-width: calc(100vw - 24px);
       padding: 8px;
       color: white;
       background: #181818;
+    }
+
+    #render-scale {
+      top: 58px;
     }
 
     #status {
@@ -81,6 +85,12 @@
   <div id="clock">--:--:--</div>
   <div id="fps">-- FPS</div>
   <select id="shader-picker" aria-label="Select shader"></select>
+  <select id="render-scale" aria-label="Render quality">
+    <option value="1">Quality: 100%</option>
+    <option value="0.85">Quality: 85%</option>
+    <option value="0.7">Quality: 70%</option>
+    <option value="0.5">Quality: 50%</option>
+  </select>
   <canvas id="canvas"></canvas>
   <div id="status"></div>
 
@@ -90,13 +100,22 @@
     const OWNER = "WaterFowl-Studio";
     const REPO = "PC-FPS-Burner";
     const BRANCH = "main";
+    const MAX_PIXEL_RATIO = 2;
 
     const canvas = document.getElementById("canvas");
     const picker = document.getElementById("shader-picker");
+    const scalePicker = document.getElementById("render-scale");
     const status = document.getElementById("status");
     const clock = document.getElementById("clock");
     const fpsElement = document.getElementById("fps");
-    const gl = canvas.getContext("webgl2", { antialias: true });
+
+    const gl = canvas.getContext("webgl2", {
+      antialias: false,
+      alpha: false,
+      depth: false,
+      stencil: false,
+      powerPreference: "high-performance"
+    });
 
     function updateClock() {
       clock.textContent = new Intl.DateTimeFormat("en-GB", {
@@ -139,32 +158,34 @@ void main() {
 
     let program = null;
     let uniforms = null;
+    let positionLocation = -1;
     let startedAt = performance.now();
+    let lastFrameTime = startedAt;
     let frame = 0;
     let loadSequence = 0;
+    let animationId = 0;
+    let visible = !document.hidden;
+    let dirty = true;
 
     let fpsFrameCount = 0;
     let fpsLastUpdate = performance.now();
-    let fps = 0;
 
     let mouseX = 0;
     let mouseY = 0;
     let clickX = 0;
     let clickY = 0;
     let mouseDown = false;
+    let renderScale = Number(scalePicker.value);
 
     function compileShader(type, source) {
       const shader = gl.createShader(type);
-      if (!shader) {
-        throw new Error("Could not create shader.");
-      }
+      if (!shader) throw new Error("Could not create shader.");
 
       gl.shaderSource(shader, source);
       gl.compileShader(shader);
 
       if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-        const message =
-          gl.getShaderInfoLog(shader) || "Shader compilation failed.";
+        const message = gl.getShaderInfoLog(shader) || "Shader compilation failed.";
         gl.deleteShader(shader);
         throw new Error(message);
       }
@@ -174,16 +195,14 @@ void main() {
 
     function makeFragmentSource(source) {
       let body = source.replace(/^\uFEFF/, "");
-      body = body.replace(/^\s*#version\s+300\s+es\s*/m, "");
+      body = body.replace(/^[ \t]*#version[ \t]+300[ \t]+es[ \t]*(?:\r?\n|$)/m, "");
 
-      // Keep extension directives before declarations, where GLSL requires them.
       const extensions =
-        body.match(/^\s*#extension[^\n]*(?:\n|$)/gm) || [];
-      body = body.replace(/^\s*#extension[^\n]*(?:\n|$)/gm, "");
+        body.match(/^[ \t]*#extension[^\r\n]*(?:\r?\n|$)/gm) || [];
+      body = body.replace(/^[ \t]*#extension[^\r\n]*(?:\r?\n|$)/gm, "");
 
-      // Some shaders define this themselves; don't redefine it in that case.
       const hasPerformanceDefine =
-        /^\s*#\s*define\s+HW_PERFORMANCE\b/m.test(body);
+        /^[ \t]*#\s*define\s+HW_PERFORMANCE\b/m.test(body);
 
       const header = `#version 300 es
 ${extensions.join("")}${hasPerformanceDefine ? "" : "#define HW_PERFORMANCE 1\n"}precision highp float;
@@ -196,9 +215,7 @@ uniform vec4 iDate;
 out vec4 outputColor;
 `;
 
-      const hasMain = /\bvoid\s+main\s*\(/.test(body);
-
-      if (hasMain) {
+      if (/\bvoid\s+main\s*\(/.test(body)) {
         return header + body;
       }
 
@@ -228,10 +245,7 @@ void main() {
       let fragmentShader;
 
       try {
-        fragmentShader = compileShader(
-          gl.FRAGMENT_SHADER,
-          makeFragmentSource(source)
-        );
+        fragmentShader = compileShader(gl.FRAGMENT_SHADER, makeFragmentSource(source));
       } catch (error) {
         gl.deleteShader(vertexShader);
         throw error;
@@ -247,171 +261,186 @@ void main() {
       gl.attachShader(nextProgram, vertexShader);
       gl.attachShader(nextProgram, fragmentShader);
       gl.linkProgram(nextProgram);
-
       gl.deleteShader(vertexShader);
       gl.deleteShader(fragmentShader);
 
       if (!gl.getProgramParameter(nextProgram, gl.LINK_STATUS)) {
-        const message =
-          gl.getProgramInfoLog(nextProgram) || "Program link failed.";
+        const message = gl.getProgramInfoLog(nextProgram) || "Program link failed.";
         gl.deleteProgram(nextProgram);
         throw new Error(message);
       }
 
-      const position = gl.getAttribLocation(nextProgram, "position");
-      if (position < 0) {
+      const nextPositionLocation = gl.getAttribLocation(nextProgram, "position");
+      if (nextPositionLocation < 0) {
         gl.deleteProgram(nextProgram);
         throw new Error("The shader program has no active position attribute.");
       }
 
-      if (program) {
-        gl.deleteProgram(program);
-      }
+      if (program) gl.deleteProgram(program);
 
       program = nextProgram;
+      positionLocation = nextPositionLocation;
       uniforms = getUniforms(program);
 
       gl.useProgram(program);
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-      gl.enableVertexAttribArray(position);
-      gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
+      gl.enableVertexAttribArray(positionLocation);
+      gl.vertexAttribPointer(positionLocation, 2, gl.FLOAT, false, 0, 0);
 
       startedAt = performance.now();
+      lastFrameTime = startedAt;
       frame = 0;
+      dirty = true;
+      requestRender();
     }
 
     function updateMouse(event) {
       const rect = canvas.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
 
-      const scaleX = canvas.width / rect.width;
-      const scaleY = canvas.height / rect.height;
+      mouseX = Math.max(0, Math.min(canvas.width,
+        (event.clientX - rect.left) * canvas.width / rect.width));
+      mouseY = Math.max(0, Math.min(canvas.height,
+        canvas.height - (event.clientY - rect.top) * canvas.height / rect.height));
 
-      mouseX = Math.max(
-        0,
-        Math.min(canvas.width, (event.clientX - rect.left) * scaleX)
-      );
-
-      // WebGL and Shadertoy-style shader coordinates start at the bottom-left.
-      mouseY = Math.max(
-        0,
-        Math.min(
-          canvas.height,
-          canvas.height - (event.clientY - rect.top) * scaleY
-        )
-      );
+      dirty = true;
+      requestRender();
     }
 
     canvas.addEventListener("pointerdown", event => {
       if (event.pointerType === "mouse" && event.button !== 0) return;
 
       updateMouse(event);
-
-      // Keep both click coordinates positive, including at the canvas edges.
       clickX = Math.max(1, mouseX);
       clickY = Math.max(1, mouseY);
       mouseDown = true;
 
-      canvas.setPointerCapture(event.pointerId);
+      try {
+        canvas.setPointerCapture(event.pointerId);
+      } catch (_) {}
+
       event.preventDefault();
+      requestRender();
     });
 
-    canvas.addEventListener("pointermove", updateMouse);
+    canvas.addEventListener("pointermove", event => {
+      if (event.buttons || event.pointerType !== "mouse") updateMouse(event);
+    });
 
     function endPointer(event) {
       updateMouse(event);
       mouseDown = false;
+      requestRender();
     }
 
     canvas.addEventListener("pointerup", endPointer);
     canvas.addEventListener("pointercancel", endPointer);
 
-    let resizeObserver = null;
-
     function resizeCanvas() {
-      const ratio = Math.min(window.devicePixelRatio || 1, 2);
+      const ratio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO) * renderScale;
       const width = Math.max(1, Math.floor(canvas.clientWidth * ratio));
       const height = Math.max(1, Math.floor(canvas.clientHeight * ratio));
 
       if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width;
         canvas.height = height;
+        gl.viewport(0, 0, width, height);
+        dirty = true;
       }
-
-      gl.viewport(0, 0, canvas.width, canvas.height);
     }
 
-    if ("ResizeObserver" in window) {
-      resizeObserver = new ResizeObserver(resizeCanvas);
+    const resizeObserver = "ResizeObserver" in window
+      ? new ResizeObserver(() => {
+          resizeCanvas();
+          requestRender();
+        })
+      : null;
+
+    if (resizeObserver) {
       resizeObserver.observe(canvas);
     } else {
-      window.addEventListener("resize", resizeCanvas);
+      window.addEventListener("resize", () => {
+        resizeCanvas();
+        requestRender();
+      });
+    }
+
+    scalePicker.addEventListener("change", () => {
+      renderScale = Number(scalePicker.value) || 1;
+      resizeCanvas();
+      requestRender();
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      visible = !document.hidden;
+      if (visible) {
+        lastFrameTime = performance.now();
+        requestRender();
+      } else if (animationId) {
+        cancelAnimationFrame(animationId);
+        animationId = 0;
+      }
+    });
+
+    function requestRender() {
+      if (visible && !animationId) {
+        animationId = requestAnimationFrame(render);
+      }
     }
 
     function render(now) {
+      animationId = 0;
       resizeCanvas();
 
-      if (program && uniforms) {
-        gl.useProgram(program);
+      if (!visible || !program || !uniforms) return;
 
-        if (uniforms.resolution !== null) {
-          gl.uniform3f(uniforms.resolution, canvas.width, canvas.height, 1);
-        }
+      const delta = Math.min((now - lastFrameTime) / 1000, 0.1);
+      lastFrameTime = now;
 
-        if (uniforms.time !== null) {
-          gl.uniform1f(uniforms.time, (now - startedAt) / 1000);
-        }
+      gl.useProgram(program);
 
-        if (uniforms.delta !== null) {
-          gl.uniform1f(uniforms.delta, 1 / 60);
-        }
-
-        if (uniforms.frame !== null) {
-          gl.uniform1i(uniforms.frame, frame);
-        }
-
-        if (uniforms.mouse !== null) {
-          // Positive iMouse.z means a drag is in progress. After release,
-          // the saved click position is negative, so shaders can detect idle.
-          const sign = mouseDown ? 1 : -1;
-          gl.uniform4f(
-            uniforms.mouse,
-            mouseX,
-            mouseY,
-            clickX * sign,
-            clickY * sign
-          );
-        }
-
-        if (uniforms.date !== null) {
-          const date = new Date();
-          gl.uniform4f(
-            uniforms.date,
-            date.getFullYear(),
-            date.getMonth() + 1,
-            date.getDate(),
-            date.getHours() * 3600 +
-              date.getMinutes() * 60 +
-              date.getSeconds()
-          );
-        }
-
-        gl.drawArrays(gl.TRIANGLES, 0, 6);
-
-        fpsFrameCount++;
-        const elapsed = now - fpsLastUpdate;
-
-        if (elapsed >= 1000) {
-          fps = Math.round((fpsFrameCount * 1000) / elapsed);
-          fpsElement.textContent = fps + " FPS";
-          fpsFrameCount = 0;
-          fpsLastUpdate = now;
-        }
-
-        frame++;
+      if (uniforms.resolution !== null) {
+        gl.uniform3f(uniforms.resolution, canvas.width, canvas.height, 1);
+      }
+      if (uniforms.time !== null) {
+        gl.uniform1f(uniforms.time, (now - startedAt) / 1000);
+      }
+      if (uniforms.delta !== null) {
+        gl.uniform1f(uniforms.delta, delta);
+      }
+      if (uniforms.frame !== null) {
+        gl.uniform1i(uniforms.frame, frame);
+      }
+      if (uniforms.mouse !== null) {
+        const sign = mouseDown ? 1 : -1;
+        gl.uniform4f(uniforms.mouse, mouseX, mouseY, clickX * sign, clickY * sign);
+      }
+      if (uniforms.date !== null) {
+        const date = new Date();
+        gl.uniform4f(
+          uniforms.date,
+          date.getFullYear(),
+          date.getMonth() + 1,
+          date.getDate(),
+          date.getHours() * 3600 + date.getMinutes() * 60 + date.getSeconds()
+        );
       }
 
-      requestAnimationFrame(render);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+      frame++;
+
+      fpsFrameCount++;
+      const elapsed = now - fpsLastUpdate;
+      if (elapsed >= 1000) {
+        fpsElement.textContent =
+          Math.round(fpsFrameCount * 1000 / elapsed) + " FPS";
+        fpsFrameCount = 0;
+        fpsLastUpdate = now;
+      }
+
+      // Animated shaders require continuous rendering. The resolution selector
+      // reduces fragment workload when a shader is too demanding.
+      requestRender();
     }
 
     async function loadShader(filename) {
@@ -426,26 +455,21 @@ void main() {
       try {
         const response = await fetch(url);
         if (!response.ok) {
-          throw new Error(
-            "Could not fetch " + filename + ": HTTP " + response.status
-          );
+          throw new Error("Could not fetch " + filename + ": HTTP " + response.status);
         }
 
         const source = await response.text();
-
-        // Ignore an older request if the user selected another shader meanwhile.
         if (requestId !== loadSequence) return;
 
         useShader(source);
         status.textContent = "";
       } catch (error) {
-        if (requestId === loadSequence) {
-          status.textContent = error.message;
-        }
+        if (requestId === loadSequence) status.textContent = error.message;
       }
     }
 
     async function loadShaderList() {
+      const requestId = ++loadSequence;
       const url =
         "https://api.github.com/repos/" +
         OWNER + "/" + REPO +
@@ -456,9 +480,7 @@ void main() {
       try {
         const response = await fetch(url);
         if (!response.ok) {
-          throw new Error(
-            "Could not load the Shaders folder: HTTP " + response.status
-          );
+          throw new Error("Could not load the Shaders folder: HTTP " + response.status);
         }
 
         const files = await response.json();
@@ -474,40 +496,37 @@ void main() {
           )
           .sort((a, b) => a.name.localeCompare(b.name));
 
-        if (shaders.length === 0) {
+        if (!shaders.length) {
           throw new Error("No .glsl files found in the Shaders folder.");
         }
 
+        if (requestId !== loadSequence) return;
+
         picker.replaceChildren();
+        const fragment = document.createDocumentFragment();
 
         for (const file of shaders) {
           const option = document.createElement("option");
           option.value = file.name;
           option.textContent = file.name;
-          picker.appendChild(option);
+          fragment.appendChild(option);
         }
 
+        picker.appendChild(fragment);
         picker.value = shaders.some(file => file.name === "FunTimes2.glsl")
           ? "FunTimes2.glsl"
           : shaders[0].name;
 
         await loadShader(picker.value);
       } catch (error) {
-        status.textContent = error.message;
+        if (requestId === loadSequence) status.textContent = error.message;
       }
     }
 
-    picker.addEventListener("change", () => {
-      loadShader(picker.value).catch(error => {
-        status.textContent = error.message;
-      });
-    });
+    picker.addEventListener("change", () => loadShader(picker.value));
 
-    loadShaderList().catch(error => {
-      status.textContent = error.message;
-    });
-
-    requestAnimationFrame(render);
+    resizeCanvas();
+    loadShaderList();
   </script>
 </body>
 </html>

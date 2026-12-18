@@ -46,6 +46,20 @@
       pointer-events: none;
     }
 
+    #shader-picker {
+      position: fixed;
+      z-index: 4;
+      left: 12px;
+      bottom: 12px;
+      max-width: calc(100vw - 24px);
+      padding: 8px;
+      color: white;
+      background: #181818;
+      border: 1px solid #444;
+      border-radius: 4px;
+      font: 13px system-ui, sans-serif;
+    }
+
     #controls {
       position: fixed;
       z-index: 3;
@@ -82,9 +96,9 @@
       position: fixed;
       z-index: 3;
       left: 12px;
-      bottom: 12px;
+      bottom: 54px;
       max-width: calc(100vw - 24px);
-      max-height: 35vh;
+      max-height: 30vh;
       overflow: auto;
       padding: 10px;
       color: #ffd0d0;
@@ -96,6 +110,31 @@
     #status:empty {
       display: none;
     }
+
+    #thanks {
+      position: fixed;
+      z-index: 2;
+      right: 12px;
+      bottom: 12px;
+      color: #ccc;
+      font: 11px/1.4 system-ui, sans-serif;
+      text-align: right;
+      pointer-events: none;
+    }
+
+    @media (max-width: 600px) {
+      #controls {
+        top: 62px;
+      }
+
+      #clock {
+        top: 12px;
+      }
+
+      #thanks {
+        bottom: 54px;
+      }
+    }
   </style>
 </head>
 <body>
@@ -103,8 +142,6 @@
   <div id="fps">-- FPS</div>
 
   <div id="controls">
-    <select id="shader-picker" aria-label="Select shader"></select>
-
     <select id="quality-picker" aria-label="Render quality">
       <option value="1">Quality: 100%</option>
       <option value="0.75">Quality: 75%</option>
@@ -117,17 +154,13 @@
       Auto quality
     </label>
 
-    <label>
-      <input id="limit-fps" type="checkbox">
-      Limit to 60 FPS
-    </label>
-
     <button id="pause-button" type="button">Pause</button>
-    <button id="fullscreen-button" type="button">Fullscreen</button>
   </div>
 
   <canvas id="canvas"></canvas>
+  <select id="shader-picker" aria-label="Select shader"></select>
   <div id="status"></div>
+  <div id="thanks">Thanks to Francis Ducks_UK<br>and WaterFowl Studio</div>
 
   <script>
     "use strict";
@@ -143,9 +176,7 @@
     const picker = document.getElementById("shader-picker");
     const qualityPicker = document.getElementById("quality-picker");
     const autoQuality = document.getElementById("auto-quality");
-    const limitFps = document.getElementById("limit-fps");
     const pauseButton = document.getElementById("pause-button");
-    const fullscreenButton = document.getElementById("fullscreen-button");
     const status = document.getElementById("status");
     const clock = document.getElementById("clock");
     const fpsElement = document.getElementById("fps");
@@ -215,7 +246,6 @@ void main() {
     let qualitySampleFrames = 0;
     let qualityCandidate = null;
     let qualityCandidateStart = 0;
-    let lastRenderTime = 0;
 
     let mouseX = 0;
     let mouseY = 0;
@@ -457,14 +487,8 @@ void main() {
 
       if (!visible || paused || !program || !uniforms) return;
 
-      if (limitFps.checked && now - lastRenderTime < 1000 / 60 - 1) {
-        animationId = requestAnimationFrame(render);
-        return;
-      }
-
       const delta = Math.min((now - lastFrameTime) / 1000, 0.1);
       lastFrameTime = now;
-      lastRenderTime = now;
 
       resizeCanvas();
       gl.useProgram(program);
@@ -525,11 +549,6 @@ void main() {
 
     autoQuality.addEventListener("change", resetQualityMonitor);
 
-    limitFps.addEventListener("change", () => {
-      lastRenderTime = 0;
-      requestRender();
-    });
-
     pauseButton.addEventListener("click", () => {
       paused = !paused;
       pauseButton.textContent = paused ? "Resume" : "Pause";
@@ -541,25 +560,6 @@ void main() {
         lastFrameTime = performance.now();
         requestRender();
       }
-    });
-
-    fullscreenButton.addEventListener("click", async () => {
-      try {
-        if (!document.fullscreenElement) {
-          await document.documentElement.requestFullscreen();
-        } else {
-          await document.exitFullscreen();
-        }
-      } catch (error) {
-        status.textContent = "Fullscreen is unavailable: " + error.message;
-      }
-    });
-
-    document.addEventListener("fullscreenchange", () => {
-      fullscreenButton.textContent =
-        document.fullscreenElement ? "Exit fullscreen" : "Fullscreen";
-      resizeCanvas();
-      requestRender();
     });
 
     document.addEventListener("visibilitychange", () => {

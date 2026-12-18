@@ -46,19 +46,30 @@
       pointer-events: none;
     }
 
-    #shader-picker,
-    #render-scale {
+    #controls {
       position: fixed;
       z-index: 3;
       top: 12px;
       left: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      max-width: calc(100vw - 24px);
+    }
+
+    #controls select,
+    #controls label {
       padding: 8px;
       color: white;
       background: #181818;
+      border: 1px solid #444;
+      font: 13px system-ui, sans-serif;
     }
 
-    #render-scale {
-      top: 58px;
+    #controls label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
     }
 
     #status {
@@ -83,14 +94,22 @@
 </head>
 <body>
   <div id="clock">--:--:--</div>
-  <div id="fps">-- FPS</div>
-  <select id="shader-picker" aria-label="Select shader"></select>
-  <select id="render-scale" aria-label="Render quality">
-    <option value="1">Quality: 100%</option>
-    <option value="0.85">Quality: 85%</option>
-    <option value="0.7">Quality: 70%</option>
-    <option value="0.5">Quality: 50%</option>
-  </select>
+  <div id="fps">-- FPS · 100%</div>
+
+  <div id="controls">
+    <select id="shader-picker" aria-label="Select shader"></select>
+    <label>
+      <input id="auto-quality" type="checkbox" checked>
+      Auto quality
+    </label>
+    <select id="quality-picker" aria-label="Render quality">
+      <option value="1">100%</option>
+      <option value="0.75">75%</option>
+      <option value="0.5">50%</option>
+      <option value="0.25">25%</option>
+    </select>
+  </div>
+
   <canvas id="canvas"></canvas>
   <div id="status"></div>
 
@@ -101,10 +120,13 @@
     const REPO = "PC-FPS-Burner";
     const BRANCH = "main";
     const MAX_PIXEL_RATIO = 2;
+    const FPS_SAMPLE_MS = 1000;
+    const QUALITY_HOLD_MS = 4000;
 
     const canvas = document.getElementById("canvas");
     const picker = document.getElementById("shader-picker");
-    const scalePicker = document.getElementById("render-scale");
+    const qualityPicker = document.getElementById("quality-picker");
+    const autoQuality = document.getElementById("auto-quality");
     const status = document.getElementById("status");
     const clock = document.getElementById("clock");
     const fpsElement = document.getElementById("fps");
@@ -165,17 +187,23 @@ void main() {
     let loadSequence = 0;
     let animationId = 0;
     let visible = !document.hidden;
-    let dirty = true;
+    let renderScale = Number(qualityPicker.value);
 
     let fpsFrameCount = 0;
     let fpsLastUpdate = performance.now();
+    let currentFps = 0;
+    let qualitySampleStart = performance.now();
+    let qualitySampleFrames = 0;
+    let qualityCandidate = null;
+    let qualityCandidateStart = 0;
 
     let mouseX = 0;
     let mouseY = 0;
     let clickX = 0;
     let clickY = 0;
     let mouseDown = false;
-    let renderScale = Number(scalePicker.value);
+
+    const qualityLevels = [1, 0.75, 0.5, 0.25];
 
     function compileShader(type, source) {
       const shader = gl.createShader(type);
@@ -290,8 +318,17 @@ void main() {
       startedAt = performance.now();
       lastFrameTime = startedAt;
       frame = 0;
-      dirty = true;
+      resetQualityMonitor();
+      resizeCanvas();
       requestRender();
+    }
+
+    function resetQualityMonitor() {
+      const now = performance.now();
+      qualitySampleStart = now;
+      qualitySampleFrames = 0;
+      qualityCandidate = null;
+      qualityCandidateStart = 0;
     }
 
     function updateMouse(event) {
@@ -303,7 +340,6 @@ void main() {
       mouseY = Math.max(0, Math.min(canvas.height,
         canvas.height - (event.clientY - rect.top) * canvas.height / rect.height));
 
-      dirty = true;
       requestRender();
     }
 
@@ -345,7 +381,51 @@ void main() {
         canvas.width = width;
         canvas.height = height;
         gl.viewport(0, 0, width, height);
-        dirty = true;
+      }
+    }
+
+    function applyQuality(scale) {
+      if (renderScale === scale) return;
+      renderScale = scale;
+      qualityPicker.value = String(scale);
+      resizeCanvas();
+      resetQualityMonitor();
+    }
+
+    function chooseQuality(fps) {
+      if (!autoQuality.checked || !program) {
+        qualityCandidate = null;
+        return;
+      }
+
+      let target = renderScale;
+
+      // Step down aggressively for sustained severe lag; step back up gradually.
+      if (fps < 15) {
+        target = 0.25;
+      } else if (fps < 30) {
+        target = 0.5;
+      } else if (fps < 40) {
+        target = 0.75;
+      } else if (fps > 40) {
+        const index = qualityLevels.indexOf(renderScale);
+        target = qualityLevels[Math.max(0, index - 1)] || 1;
+      }
+
+      if (target === renderScale) {
+        qualityCandidate = null;
+        return;
+      }
+
+      if (qualityCandidate !== target) {
+        qualityCandidate = target;
+        qualityCandidateStart = performance.now();
+        return;
+      }
+
+      if (performance.now() - qualityCandidateStart >= QUALITY_HOLD_MS) {
+        applyQuality(target);
+        qualityCandidate = null;
       }
     }
 
@@ -365,16 +445,18 @@ void main() {
       });
     }
 
-    scalePicker.addEventListener("change", () => {
-      renderScale = Number(scalePicker.value) || 1;
-      resizeCanvas();
-      requestRender();
+    qualityPicker.addEventListener("change", () => {
+      applyQuality(Number(qualityPicker.value) || 1);
+      resetQualityMonitor();
     });
+
+    autoQuality.addEventListener("change", resetQualityMonitor);
 
     document.addEventListener("visibilitychange", () => {
       visible = !document.hidden;
       if (visible) {
         lastFrameTime = performance.now();
+        resetQualityMonitor();
         requestRender();
       } else if (animationId) {
         cancelAnimationFrame(animationId);
@@ -430,16 +512,26 @@ void main() {
       frame++;
 
       fpsFrameCount++;
-      const elapsed = now - fpsLastUpdate;
-      if (elapsed >= 1000) {
-        fpsElement.textContent =
-          Math.round(fpsFrameCount * 1000 / elapsed) + " FPS";
+      qualitySampleFrames++;
+
+      if (now - fpsLastUpdate >= FPS_SAMPLE_MS) {
+        const elapsed = now - fpsLastUpdate;
+        currentFps = Math.round(fpsFrameCount * 1000 / elapsed);
+        fpsElement.textContent = `${currentFps} FPS · ${Math.round(renderScale * 100)}%`;
         fpsFrameCount = 0;
         fpsLastUpdate = now;
       }
 
-      // Animated shaders require continuous rendering. The resolution selector
-      // reduces fragment workload when a shader is too demanding.
+      if (now - qualitySampleStart >= FPS_SAMPLE_MS) {
+        const elapsed = now - qualitySampleStart;
+        const measuredFps = qualitySampleFrames * 1000 / elapsed;
+        chooseQuality(measuredFps);
+        qualitySampleFrames = 0;
+        qualitySampleStart = now;
+      }
+
+      // Keep animated shaders running continuously; lower resolution reduces
+      // fragment-shader work, which is usually the dominant cost.
       requestRender();
     }
 

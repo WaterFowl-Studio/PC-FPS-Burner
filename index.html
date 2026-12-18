@@ -46,20 +46,6 @@
       pointer-events: none;
     }
 
-    #shader-picker {
-      position: fixed;
-      z-index: 4;
-      left: 12px;
-      bottom: 12px;
-      max-width: calc(100vw - 24px);
-      padding: 8px;
-      color: white;
-      background: #181818;
-      border: 1px solid #444;
-      border-radius: 4px;
-      font: 13px system-ui, sans-serif;
-    }
-
     #controls {
       position: fixed;
       z-index: 3;
@@ -90,6 +76,20 @@
 
     #controls button {
       cursor: pointer;
+    }
+
+    #shader-picker {
+      position: fixed;
+      z-index: 4;
+      left: 12px;
+      bottom: 12px;
+      max-width: calc(100vw - 24px);
+      padding: 8px;
+      color: white;
+      background: #181818;
+      border: 1px solid #444;
+      border-radius: 4px;
+      font: 13px system-ui, sans-serif;
     }
 
     #status {
@@ -154,6 +154,11 @@
       Auto quality
     </label>
 
+    <label>
+      <input id="color-reduction" type="checkbox" checked>
+      Slight color reduction
+    </label>
+
     <button id="pause-button" type="button">Pause</button>
   </div>
 
@@ -176,6 +181,7 @@
     const picker = document.getElementById("shader-picker");
     const qualityPicker = document.getElementById("quality-picker");
     const autoQuality = document.getElementById("auto-quality");
+    const colorReduction = document.getElementById("color-reduction");
     const pauseButton = document.getElementById("pause-button");
     const status = document.getElementById("status");
     const clock = document.getElementById("clock");
@@ -237,6 +243,7 @@ void main() {
     let loadSequence = 0;
     let animationId = 0;
     let visible = !document.hidden;
+    let canvasNearViewport = true;
     let paused = false;
     let renderScale = Number(qualityPicker.value);
 
@@ -321,7 +328,10 @@ void main() {
       let fragmentShader;
 
       try {
-        fragmentShader = compileShader(gl.FRAGMENT_SHADER, makeFragmentSource(source));
+        fragmentShader = compileShader(
+          gl.FRAGMENT_SHADER,
+          makeFragmentSource(source)
+        );
       } catch (error) {
         gl.deleteShader(vertexShader);
         throw error;
@@ -380,7 +390,8 @@ void main() {
     }
 
     function resizeCanvas() {
-      const ratio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO) * renderScale;
+      const ratio =
+        Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO) * renderScale;
       const width = Math.max(1, Math.floor(canvas.clientWidth * ratio));
       const height = Math.max(1, Math.floor(canvas.clientHeight * ratio));
 
@@ -439,10 +450,18 @@ void main() {
       const rect = canvas.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
 
-      mouseX = Math.max(0, Math.min(canvas.width,
-        (event.clientX - rect.left) * canvas.width / rect.width));
-      mouseY = Math.max(0, Math.min(canvas.height,
-        canvas.height - (event.clientY - rect.top) * canvas.height / rect.height));
+      mouseX = Math.max(
+        0,
+        Math.min(canvas.width, (event.clientX - rect.left) * canvas.width / rect.width)
+      );
+
+      mouseY = Math.max(
+        0,
+        Math.min(
+          canvas.height,
+          canvas.height - (event.clientY - rect.top) * canvas.height / rect.height
+        )
+      );
 
       requestRender();
     }
@@ -476,16 +495,27 @@ void main() {
     canvas.addEventListener("pointerup", endPointer);
     canvas.addEventListener("pointercancel", endPointer);
 
+    function shouldRender() {
+      return visible && canvasNearViewport && !paused;
+    }
+
     function requestRender() {
-      if (visible && !paused && !animationId) {
+      if (shouldRender() && !animationId) {
         animationId = requestAnimationFrame(render);
+      }
+    }
+
+    function stopRenderLoop() {
+      if (animationId) {
+        cancelAnimationFrame(animationId);
+        animationId = 0;
       }
     }
 
     function render(now) {
       animationId = 0;
 
-      if (!visible || paused || !program || !uniforms) return;
+      if (!shouldRender() || !program || !uniforms) return;
 
       const delta = Math.min((now - lastFrameTime) / 1000, 0.1);
       lastFrameTime = now;
@@ -528,7 +558,8 @@ void main() {
       if (now - fpsLastUpdate >= FPS_SAMPLE_MS) {
         const elapsed = now - fpsLastUpdate;
         const fps = Math.round(fpsFrameCount * 1000 / elapsed);
-        fpsElement.textContent = `${fps} FPS · ${Math.round(renderScale * 100)}%`;
+        fpsElement.textContent =
+          `${fps} FPS · ${Math.round(renderScale * 100)}%`;
         fpsFrameCount = 0;
         fpsLastUpdate = now;
       }
@@ -553,13 +584,21 @@ void main() {
       paused = !paused;
       pauseButton.textContent = paused ? "Resume" : "Pause";
 
-      if (paused && animationId) {
-        cancelAnimationFrame(animationId);
-        animationId = 0;
+      if (paused) {
+        stopRenderLoop();
       } else {
         lastFrameTime = performance.now();
         requestRender();
       }
+    });
+
+    colorReduction.addEventListener("change", () => {
+      /*
+       * Color reduction is intentionally very slight. It runs in the fragment
+       * shader, so it does not reduce the work required by the selected shader.
+       * It is kept optional because even a small post-process has a cost.
+       */
+      requestRender();
     });
 
     document.addEventListener("visibilitychange", () => {
@@ -569,11 +608,29 @@ void main() {
         lastFrameTime = performance.now();
         resetQualityMonitor();
         requestRender();
-      } else if (animationId) {
-        cancelAnimationFrame(animationId);
-        animationId = 0;
+      } else {
+        stopRenderLoop();
       }
     });
+
+    if ("IntersectionObserver" in window) {
+      const visibilityObserver = new IntersectionObserver(
+        entries => {
+          const entry = entries[0];
+          canvasNearViewport = entry.isIntersecting;
+
+          if (canvasNearViewport) {
+            lastFrameTime = performance.now();
+            requestRender();
+          } else {
+            stopRenderLoop();
+          }
+        },
+        { rootMargin: "200px" }
+      );
+
+      visibilityObserver.observe(canvas);
+    }
 
     if ("ResizeObserver" in window) {
       new ResizeObserver(() => {
@@ -599,7 +656,9 @@ void main() {
       try {
         const response = await fetch(url);
         if (!response.ok) {
-          throw new Error("Could not fetch " + filename + ": HTTP " + response.status);
+          throw new Error(
+            "Could not fetch " + filename + ": HTTP " + response.status
+          );
         }
 
         const source = await response.text();
@@ -615,7 +674,8 @@ void main() {
     async function loadShaderList() {
       const requestId = ++loadSequence;
       const url =
-        "https://api.github.com/repos/" + OWNER + "/" + REPO +
+        "https://api.github.com/repos/" +
+        OWNER + "/" + REPO +
         "/contents/Shaders?ref=" + encodeURIComponent(BRANCH);
 
       status.textContent = "Loading shader list…";
@@ -623,7 +683,9 @@ void main() {
       try {
         const response = await fetch(url);
         if (!response.ok) {
-          throw new Error("Could not load the Shaders folder: HTTP " + response.status);
+          throw new Error(
+            "Could not load the Shaders folder: HTTP " + response.status
+          );
         }
 
         const files = await response.json();

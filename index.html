@@ -154,11 +154,6 @@
       Auto quality
     </label>
 
-    <label>
-      <input id="color-reduction" type="checkbox" checked>
-      Slight color reduction
-    </label>
-
     <button id="pause-button" type="button">Pause</button>
   </div>
 
@@ -181,7 +176,6 @@
     const picker = document.getElementById("shader-picker");
     const qualityPicker = document.getElementById("quality-picker");
     const autoQuality = document.getElementById("auto-quality");
-    const colorReduction = document.getElementById("color-reduction");
     const pauseButton = document.getElementById("pause-button");
     const status = document.getElementById("status");
     const clock = document.getElementById("clock");
@@ -452,7 +446,10 @@ void main() {
 
       mouseX = Math.max(
         0,
-        Math.min(canvas.width, (event.clientX - rect.left) * canvas.width / rect.width)
+        Math.min(
+          canvas.width,
+          (event.clientX - rect.left) * canvas.width / rect.width
+        )
       );
 
       mouseY = Math.max(
@@ -592,15 +589,6 @@ void main() {
       }
     });
 
-    colorReduction.addEventListener("change", () => {
-      /*
-       * Color reduction is intentionally very slight. It runs in the fragment
-       * shader, so it does not reduce the work required by the selected shader.
-       * It is kept optional because even a small post-process has a cost.
-       */
-      requestRender();
-    });
-
     document.addEventListener("visibilitychange", () => {
       visible = !document.hidden;
 
@@ -616,8 +604,7 @@ void main() {
     if ("IntersectionObserver" in window) {
       const visibilityObserver = new IntersectionObserver(
         entries => {
-          const entry = entries[0];
-          canvasNearViewport = entry.isIntersecting;
+          canvasNearViewport = entries[0].isIntersecting;
 
           if (canvasNearViewport) {
             lastFrameTime = performance.now();

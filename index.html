@@ -39,10 +39,10 @@
       z-index: 2;
       top: 12px;
       right: 12px;
-      padding: 4px 6px;
+      padding: 5px 7px;
       color: white;
-      background: #171717b8;
-      font: 11px/1.2 monospace;
+      background: #171717d9;
+      font: 12px/1.3 monospace;
       pointer-events: none;
     }
 
@@ -58,11 +58,13 @@
     }
 
     #controls select,
+    #controls button,
     #controls label {
       padding: 8px;
       color: white;
       background: #181818;
       border: 1px solid #444;
+      border-radius: 4px;
       font: 13px system-ui, sans-serif;
     }
 
@@ -70,6 +72,10 @@
       display: flex;
       align-items: center;
       gap: 6px;
+    }
+
+    #controls button {
+      cursor: pointer;
     }
 
     #status {
@@ -94,20 +100,30 @@
 </head>
 <body>
   <div id="clock">--:--:--</div>
-  <div id="fps">-- FPS · 100%</div>
+  <div id="fps">-- FPS</div>
 
   <div id="controls">
     <select id="shader-picker" aria-label="Select shader"></select>
+
+    <select id="quality-picker" aria-label="Render quality">
+      <option value="1">Quality: 100%</option>
+      <option value="0.75">Quality: 75%</option>
+      <option value="0.5">Quality: 50%</option>
+      <option value="0.25">Quality: 25%</option>
+    </select>
+
     <label>
-      <input id="auto-quality" type="checkbox" checked>
+      <input id="auto-quality" type="checkbox">
       Auto quality
     </label>
-    <select id="quality-picker" aria-label="Render quality">
-      <option value="1">100%</option>
-      <option value="0.75">75%</option>
-      <option value="0.5">50%</option>
-      <option value="0.25">25%</option>
-    </select>
+
+    <label>
+      <input id="limit-fps" type="checkbox">
+      Limit to 60 FPS
+    </label>
+
+    <button id="pause-button" type="button">Pause</button>
+    <button id="fullscreen-button" type="button">Fullscreen</button>
   </div>
 
   <canvas id="canvas"></canvas>
@@ -127,6 +143,9 @@
     const picker = document.getElementById("shader-picker");
     const qualityPicker = document.getElementById("quality-picker");
     const autoQuality = document.getElementById("auto-quality");
+    const limitFps = document.getElementById("limit-fps");
+    const pauseButton = document.getElementById("pause-button");
+    const fullscreenButton = document.getElementById("fullscreen-button");
     const status = document.getElementById("status");
     const clock = document.getElementById("clock");
     const fpsElement = document.getElementById("fps");
@@ -187,15 +206,16 @@ void main() {
     let loadSequence = 0;
     let animationId = 0;
     let visible = !document.hidden;
+    let paused = false;
     let renderScale = Number(qualityPicker.value);
 
     let fpsFrameCount = 0;
     let fpsLastUpdate = performance.now();
-    let currentFps = 0;
     let qualitySampleStart = performance.now();
     let qualitySampleFrames = 0;
     let qualityCandidate = null;
     let qualityCandidateStart = 0;
+    let lastRenderTime = 0;
 
     let mouseX = 0;
     let mouseY = 0;
@@ -243,9 +263,7 @@ uniform vec4 iDate;
 out vec4 outputColor;
 `;
 
-      if (/\bvoid\s+main\s*\(/.test(body)) {
-        return header + body;
-      }
+      if (/\bvoid\s+main\s*\(/.test(body)) return header + body;
 
       if (/\bvoid\s+mainImage\s*\(/.test(body)) {
         return header + body + `
@@ -331,6 +349,62 @@ void main() {
       qualityCandidateStart = 0;
     }
 
+    function resizeCanvas() {
+      const ratio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO) * renderScale;
+      const width = Math.max(1, Math.floor(canvas.clientWidth * ratio));
+      const height = Math.max(1, Math.floor(canvas.clientHeight * ratio));
+
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+        gl.viewport(0, 0, width, height);
+      }
+    }
+
+    function applyQuality(scale) {
+      renderScale = scale;
+      qualityPicker.value = String(scale);
+      resizeCanvas();
+      resetQualityMonitor();
+      requestRender();
+    }
+
+    function chooseQuality(fps) {
+      if (!autoQuality.checked || !program) {
+        qualityCandidate = null;
+        return;
+      }
+
+      let target = renderScale;
+
+      if (fps < 15) {
+        target = 0.25;
+      } else if (fps < 30) {
+        target = 0.5;
+      } else if (fps < 40) {
+        target = 0.75;
+      } else if (fps > 40) {
+        const index = qualityLevels.indexOf(renderScale);
+        target = qualityLevels[Math.max(0, index - 1)] || 1;
+      }
+
+      if (target === renderScale) {
+        qualityCandidate = null;
+        return;
+      }
+
+      if (qualityCandidate !== target) {
+        qualityCandidate = target;
+        qualityCandidateStart = performance.now();
+        return;
+      }
+
+      if (performance.now() - qualityCandidateStart >= QUALITY_HOLD_MS) {
+        applyQuality(target);
+        qualityCandidate = null;
+      }
+    }
+
     function updateMouse(event) {
       const rect = canvas.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
@@ -372,113 +446,27 @@ void main() {
     canvas.addEventListener("pointerup", endPointer);
     canvas.addEventListener("pointercancel", endPointer);
 
-    function resizeCanvas() {
-      const ratio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO) * renderScale;
-      const width = Math.max(1, Math.floor(canvas.clientWidth * ratio));
-      const height = Math.max(1, Math.floor(canvas.clientHeight * ratio));
-
-      if (canvas.width !== width || canvas.height !== height) {
-        canvas.width = width;
-        canvas.height = height;
-        gl.viewport(0, 0, width, height);
-      }
-    }
-
-    function applyQuality(scale) {
-      if (renderScale === scale) return;
-      renderScale = scale;
-      qualityPicker.value = String(scale);
-      resizeCanvas();
-      resetQualityMonitor();
-    }
-
-    function chooseQuality(fps) {
-      if (!autoQuality.checked || !program) {
-        qualityCandidate = null;
-        return;
-      }
-
-      let target = renderScale;
-
-      // Step down aggressively for sustained severe lag; step back up gradually.
-      if (fps < 15) {
-        target = 0.25;
-      } else if (fps < 30) {
-        target = 0.5;
-      } else if (fps < 40) {
-        target = 0.75;
-      } else if (fps > 40) {
-        const index = qualityLevels.indexOf(renderScale);
-        target = qualityLevels[Math.max(0, index - 1)] || 1;
-      }
-
-      if (target === renderScale) {
-        qualityCandidate = null;
-        return;
-      }
-
-      if (qualityCandidate !== target) {
-        qualityCandidate = target;
-        qualityCandidateStart = performance.now();
-        return;
-      }
-
-      if (performance.now() - qualityCandidateStart >= QUALITY_HOLD_MS) {
-        applyQuality(target);
-        qualityCandidate = null;
-      }
-    }
-
-    const resizeObserver = "ResizeObserver" in window
-      ? new ResizeObserver(() => {
-          resizeCanvas();
-          requestRender();
-        })
-      : null;
-
-    if (resizeObserver) {
-      resizeObserver.observe(canvas);
-    } else {
-      window.addEventListener("resize", () => {
-        resizeCanvas();
-        requestRender();
-      });
-    }
-
-    qualityPicker.addEventListener("change", () => {
-      applyQuality(Number(qualityPicker.value) || 1);
-      resetQualityMonitor();
-    });
-
-    autoQuality.addEventListener("change", resetQualityMonitor);
-
-    document.addEventListener("visibilitychange", () => {
-      visible = !document.hidden;
-      if (visible) {
-        lastFrameTime = performance.now();
-        resetQualityMonitor();
-        requestRender();
-      } else if (animationId) {
-        cancelAnimationFrame(animationId);
-        animationId = 0;
-      }
-    });
-
     function requestRender() {
-      if (visible && !animationId) {
+      if (visible && !paused && !animationId) {
         animationId = requestAnimationFrame(render);
       }
     }
 
     function render(now) {
       animationId = 0;
-      resizeCanvas();
 
-      if (!visible || !program || !uniforms) return;
+      if (!visible || paused || !program || !uniforms) return;
+
+      if (limitFps.checked && now - lastRenderTime < 1000 / 60 - 1) {
+        animationId = requestAnimationFrame(render);
+        return;
+      }
 
       const delta = Math.min((now - lastFrameTime) / 1000, 0.1);
       lastFrameTime = now;
+      lastRenderTime = now;
 
+      resizeCanvas();
       gl.useProgram(program);
 
       if (uniforms.resolution !== null) {
@@ -510,29 +498,93 @@ void main() {
 
       gl.drawArrays(gl.TRIANGLES, 0, 6);
       frame++;
-
       fpsFrameCount++;
       qualitySampleFrames++;
 
       if (now - fpsLastUpdate >= FPS_SAMPLE_MS) {
         const elapsed = now - fpsLastUpdate;
-        currentFps = Math.round(fpsFrameCount * 1000 / elapsed);
-        fpsElement.textContent = `${currentFps} FPS · ${Math.round(renderScale * 100)}%`;
+        const fps = Math.round(fpsFrameCount * 1000 / elapsed);
+        fpsElement.textContent = `${fps} FPS · ${Math.round(renderScale * 100)}%`;
         fpsFrameCount = 0;
         fpsLastUpdate = now;
       }
 
       if (now - qualitySampleStart >= FPS_SAMPLE_MS) {
         const elapsed = now - qualitySampleStart;
-        const measuredFps = qualitySampleFrames * 1000 / elapsed;
-        chooseQuality(measuredFps);
+        chooseQuality(qualitySampleFrames * 1000 / elapsed);
         qualitySampleFrames = 0;
         qualitySampleStart = now;
       }
 
-      // Keep animated shaders running continuously; lower resolution reduces
-      // fragment-shader work, which is usually the dominant cost.
       requestRender();
+    }
+
+    qualityPicker.addEventListener("change", () => {
+      applyQuality(Number(qualityPicker.value) || 1);
+    });
+
+    autoQuality.addEventListener("change", resetQualityMonitor);
+
+    limitFps.addEventListener("change", () => {
+      lastRenderTime = 0;
+      requestRender();
+    });
+
+    pauseButton.addEventListener("click", () => {
+      paused = !paused;
+      pauseButton.textContent = paused ? "Resume" : "Pause";
+
+      if (paused && animationId) {
+        cancelAnimationFrame(animationId);
+        animationId = 0;
+      } else {
+        lastFrameTime = performance.now();
+        requestRender();
+      }
+    });
+
+    fullscreenButton.addEventListener("click", async () => {
+      try {
+        if (!document.fullscreenElement) {
+          await document.documentElement.requestFullscreen();
+        } else {
+          await document.exitFullscreen();
+        }
+      } catch (error) {
+        status.textContent = "Fullscreen is unavailable: " + error.message;
+      }
+    });
+
+    document.addEventListener("fullscreenchange", () => {
+      fullscreenButton.textContent =
+        document.fullscreenElement ? "Exit fullscreen" : "Fullscreen";
+      resizeCanvas();
+      requestRender();
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      visible = !document.hidden;
+
+      if (visible) {
+        lastFrameTime = performance.now();
+        resetQualityMonitor();
+        requestRender();
+      } else if (animationId) {
+        cancelAnimationFrame(animationId);
+        animationId = 0;
+      }
+    });
+
+    if ("ResizeObserver" in window) {
+      new ResizeObserver(() => {
+        resizeCanvas();
+        requestRender();
+      }).observe(canvas);
+    } else {
+      window.addEventListener("resize", () => {
+        resizeCanvas();
+        requestRender();
+      });
     }
 
     async function loadShader(filename) {
@@ -563,8 +615,7 @@ void main() {
     async function loadShaderList() {
       const requestId = ++loadSequence;
       const url =
-        "https://api.github.com/repos/" +
-        OWNER + "/" + REPO +
+        "https://api.github.com/repos/" + OWNER + "/" + REPO +
         "/contents/Shaders?ref=" + encodeURIComponent(BRANCH);
 
       status.textContent = "Loading shader list…";
